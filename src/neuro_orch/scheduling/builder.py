@@ -199,11 +199,10 @@ class _Builder:
             earliest_end[t.id] = ready + min(p.duration for p in self.pairs[t.id])
         span = max(earliest_end.values(), default=self.req.now) - self.req.now
         cost = sum(min(p.cost for p in ps) for ps in self.pairs.values())
-        if self.cfg.cost_ref == "paid":
-            paid = sum(
+        if self.cfg.cost_ref == "paid":  # tasks with only free agents still contribute 0
+            cost = sum(
                 min((p.cost for p in ps if p.cost > 0), default=0) for ps in self.pairs.values()
             )
-            cost = max(cost, paid)
         risk = sum(min(p.risk for p in ps) for ps in self.pairs.values())
         return max(span, 1), max(cost, 1), max(risk, 1)
 

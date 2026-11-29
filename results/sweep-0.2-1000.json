@@ -1,0 +1,56 @@
+{
+ "priced-0": {
+  "makespan": 111.524,
+  "overrun": 0.007432,
+  "cost": 0.098204,
+  "success": 0.9792
+ },
+ "priced-0.25": {
+  "makespan": 111.093,
+  "overrun": 0.00693,
+  "cost": 0.097703,
+  "success": 0.9792
+ },
+ "priced-0.5": {
+  "makespan": 111.356,
+  "overrun": 0.006833,
+  "cost": 0.097605,
+  "success": 0.9792
+ },
+ "priced-1": {
+  "makespan": 110.999,
+  "overrun": 0.006436,
+  "cost": 0.097209,
+  "success": 0.9792
+ },
+ "priced-2": {
+  "makespan": 111.187,
+  "overrun": 0.006399,
+  "cost": 0.097172,
+  "success": 0.9792
+ },
+ "priced-4": {
+  "makespan": 112.175,
+  "overrun": 0.00638,
+  "cost": 0.097152,
+  "success": 0.9792
+ },
+ "priced-8": {
+  "makespan": 114.552,
+  "overrun": 0.006315,
+  "cost": 0.097087,
+  "success": 0.9792
+ },
+ "rolling": {
+  "makespan": 119.569,
+  "overrun": 0.006195,
+  "cost": 0.096963,
+  "success": 0.9792
+ },
+ "static": {
+  "makespan": 109.846,
+  "overrun": 0.008413,
+  "cost": 0.099801,
+  "success": 0.988
+ }
+}

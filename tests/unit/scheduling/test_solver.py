@@ -282,9 +282,22 @@ def test_overspend_penalty_ignored_when_feasible() -> None:
     assert p.relaxation is None
 
 
-def test_negative_overspend_penalty_rejected() -> None:
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf")])
+def test_invalid_overspend_penalty_rejected(bad: float) -> None:
     with pytest.raises(ValueError, match="overspend_penalty"):
-        SolverConfig(overspend_penalty=-1.0)
+        SolverConfig(overspend_penalty=bad)
+
+
+def test_paid_cost_ref_mixed_free_only_task() -> None:
+    # "a" can only use the free agent; "b" can use either. Only "b" counts toward the reference.
+    fleet = mk_fleet(
+        mk_agent("free", skills=("x", "y"), lat=0.0, tps=1.0, cin=0.0, cout=0.0),
+        mk_agent("paid", skills=("x",), lat=0.0, tps=10.0, cin=0.001, cout=0.002),
+    )
+    tasks = (mk_task("a", skills=("y",), est_out=1), mk_task("b"))  # "a" takes 1 s
+    p = solve(ScheduleRequest(tasks=tasks, fleet=fleet), SolverConfig(cost_ref="paid"))
+    assert p.assignments["a"].agent_id == "free"
+    assert p.assignments["b"].agent_id == "paid"
 
 
 def _free_slow_paid_fast() -> Fleet:

@@ -30,6 +30,12 @@ ABLATIONS: dict[str, Callable[[], Strategy]] = {
     "ortools-rolling-paidref": partial(
         OrtoolsRolling, SolverConfig(cost_ref="paid"), name="ortools-rolling-paidref"
     ),
+    # Opt-in: once the budget is infeasible, an overspent micro-USD weighs 3x a budgeted one
+    # (λ=2 on top of the cost term). λ was picked on seeds 1000-1019 by the rule in
+    # results/preregistration-0.2.md.
+    "ortools-rolling-priced": partial(
+        OrtoolsRolling, SolverConfig(overspend_penalty=2.0), name="ortools-rolling-priced"
+    ),
 }
 
 __all__ = [

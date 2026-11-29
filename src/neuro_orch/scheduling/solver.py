@@ -63,9 +63,10 @@ _FOUND = (cp_model.OPTIMAL, cp_model.FEASIBLE)
 
 
 def _solve_priced(req: ScheduleRequest, cfg: SolverConfig, penalty: float) -> Plan:
-    """One solve: slack is allowed but each unit costs ``penalty`` x the matching coefficient.
+    """One solve: slack is allowed, each unit charged ``penalty`` x the matching coefficient.
 
-    A floor of 1 per unit keeps slack at its least for the chosen plan even at ``penalty`` 0.
+    The charge comes on top of the objective's own cost/makespan terms. Slack used is computed
+    from the returned plan, so a time-limited (FEASIBLE) solve cannot report inflated slack.
     """
     b = _Builder(req, cfg)
     b.build()
@@ -79,7 +80,11 @@ def _solve_priced(req: ScheduleRequest, cfg: SolverConfig, penalty: float) -> Pl
     if (st := s.solve(b.m)) not in _FOUND:
         raise SchedulerError(f"priced relaxed solve found no plan: {s.status_name(st)}")
     plan = b.extract(s, "RELAXED")
-    used = {k: s.value(v) for k, v in sorted(slack.items())}
+    over = {
+        "budget": plan.cost_micro - (req.budget_micro or 0),
+        "deadline": plan.makespan - (req.deadline_s or 0),
+    }
+    used = {k: max(0, over[k]) for k in sorted(slack)}
     report = InfeasibilityReport(
         conflicts=tuple(k for k, v in used.items() if v > 0), slack_used=used
     )

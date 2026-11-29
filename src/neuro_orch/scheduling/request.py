@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
@@ -31,13 +32,15 @@ class SolverConfig:
     # cheapest plan over paid agents. v0.1 results use "lb".
     cost_ref: Literal["lb", "paid"] = "lb"
     # When budget/deadline cannot be met. None: lexicographic (least slack first, then the
-    # objective). A number: one solve where each unit of slack costs that multiple of the cost
-    # (budget) or makespan (deadline) coefficient, so overspending is traded against time.
+    # objective). A number λ: one solve where each unit of slack is charged λ x the cost (budget)
+    # or makespan (deadline) coefficient on top of what the objective already charges, so an
+    # overspent micro-USD weighs (1 + λ) x a budgeted one and overspending is traded against time.
     overspend_penalty: float | None = None
 
     def __post_init__(self) -> None:
-        if self.overspend_penalty is not None and self.overspend_penalty < 0:
-            raise ValueError("overspend_penalty must be >= 0")
+        p = self.overspend_penalty
+        if p is not None and not (math.isfinite(p) and p >= 0):
+            raise ValueError("overspend_penalty must be a finite number >= 0")
 
 
 @dataclass(frozen=True)
