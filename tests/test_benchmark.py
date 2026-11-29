@@ -39,7 +39,7 @@ def test_metrics_counts_429_oom() -> None:
         ev(3.0, EventType.OOM, task="b"),
         ev(4.0, EventType.FINISH, task="a", cost_micro=2_000_000),
         ev(9.0, EventType.FAIL, task="b", cost_micro=1_000_000),
-        ev(5.0, EventType.RESOLVE, solve_ms=12.5, data={"deterministic_time": 0.25}),
+        ev(5.0, EventType.RESOLVE, solve_ms=12.5, data={"det_time": 0.25}),
     ]
     m = metrics_from_events(events, None)
     assert (m.n_429, m.n_oom, m.n_resolves) == (2, 1, 1)
@@ -53,7 +53,7 @@ def test_metrics_counts_429_oom() -> None:
 def test_success_rate_counts_spawned() -> None:
     events = [
         plan(2),
-        ev(1.0, EventType.SPAWN, task="a", data={"tasks": ["a.fc0", "a.fc1"]}),
+        ev(1.0, EventType.SPAWN, task="a", data={"children": ["a.fc0", "a.fc1"]}),
         ev(2.0, EventType.FINISH, task="a"),
         ev(3.0, EventType.FINISH, task="a.fc0"),
     ]

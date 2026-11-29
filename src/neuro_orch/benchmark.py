@@ -60,10 +60,8 @@ class RunMetrics:
 
 
 def _n_spawned(event: Event) -> int:
-    # Engine contract (lead, Task 17): spawn carries the new tasks, or just a count.
-    if "n_spawned" in event.data:
-        return int(event.data["n_spawned"])
-    return len(event.data.get("tasks", ()))
+    # Engine contract: a spawn event lists the new task ids in data["children"].
+    return len(event.data.get("children", ()))
 
 
 def metrics_from_events(events: Sequence[Event], budget_usd: float | None) -> RunMetrics:
@@ -73,7 +71,7 @@ def metrics_from_events(events: Sequence[Event], budget_usd: float | None) -> Ru
         _n_spawned(e) for e in events if e.type is EventType.SPAWN
     )
     finished = [e for e in events if e.type is EventType.FINISH]
-    ends = [e.t for e in events if e.type in (EventType.FINISH, EventType.FAIL)]
+    ends = [e.t for e in events if e.type in (EventType.FINISH, EventType.FAIL, EventType.OOM)]
     resolves = [e for e in events if e.type is EventType.RESOLVE]
     cost = sum(e.cost_micro for e in events) / MICRO_PER_USD  # failed attempts are billed too
     overrun = 0.0 if budget_usd is None else max(0.0, cost - budget_usd)
@@ -87,7 +85,7 @@ def metrics_from_events(events: Sequence[Event], budget_usd: float | None) -> Ru
         success_rate=len(finished) / total if total else 0.0,
         n_resolves=len(resolves),
         solver_ms=tuple(e.solve_ms for e in resolves if e.solve_ms is not None),
-        solver_det_time=sum(float(e.data.get("deterministic_time", 0.0)) for e in resolves),
+        solver_det_time=sum(float(e.data.get("det_time", 0.0)) for e in resolves),
     )
 
 
