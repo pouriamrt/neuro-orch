@@ -1,0 +1,29 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Tooling caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Local design docs (specs + plans) stay out of git
+docs/
+
+# Per-run event logs; curated results in results/ are committed
+results/runs/
+
+# Local tooling state
+.code-review-graph/
+.codegraph/
+.claude/

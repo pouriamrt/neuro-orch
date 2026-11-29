@@ -1,0 +1,78 @@
+[project]
+name = "neuro-orch"
+version = "0.1.0"
+description = "Deterministic CP-SAT rolling-horizon scheduler for heterogeneous multi-agent LLM workflows."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Pouria Mortezaagha", email = "pouriamortezaagha7@gmail.com" }
+]
+requires-python = ">=3.13"
+keywords = ["or-tools", "cp-sat", "scheduling", "rcpsp", "llm", "multi-agent", "orchestration"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+dependencies = [
+    "litellm>=1.111.1",
+    "ortools>=9.15.6755",
+    "pydantic>=2",
+    "rich>=15.0.0",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+neuro-orch = "neuro_orch.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.24",
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+plugins = ["pydantic.mypy"]
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["ortools.*", "litellm.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+asyncio_mode = "auto"
+addopts = "-q --cov=neuro_orch --cov-report=term-missing:skip-covered"
+
+[tool.coverage.run]
+branch = true
+source = ["neuro_orch"]
+
+[tool.coverage.report]
+# raised to 80 in Task 22 once every module exists
+fail_under = 0
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
