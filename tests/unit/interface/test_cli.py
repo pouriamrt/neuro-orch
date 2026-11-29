@@ -184,3 +184,29 @@ def test_cloud_fleet_litellm_preflight_needs_only_cloud_keys(
     args = ["run", "--template", "research_report", "--fleet", "cloud", "--runner", "litellm"]
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 2 and "OPENAI_API_KEY" in result.output
+
+
+def test_calibrate_writes_fitted_speeds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class FakeLiteLLM:
+        @staticmethod
+        def preflight(fleet: object) -> None:
+            return None
+
+        async def run(
+            self, task: object, agent: object, attempt: int, now: float, **_: object
+        ) -> object:
+            from neuro_orch.core.models import RunResult, RunStatus
+
+            n = task.est_out  # type: ignore[attr-defined]
+            return RunResult(
+                tokens_in=20, tokens_out=n, duration_s=0.3 + n / 80, status=RunStatus.OK
+            )
+
+    monkeypatch.setattr(cli, "LiteLLMRunner", FakeLiteLLM)
+    out = tmp_path / "cal.json"
+    result = runner.invoke(cli.app, ["calibrate", "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    models = json.loads(out.read_text(encoding="utf-8"))["models"]
+    assert "ollama/llama3" not in models and "claude-haiku-5-5" in models
+    assert models["claude-haiku-5-5"]["tokens_per_sec"] == pytest.approx(80.0, rel=1e-3)
+    assert models["claude-haiku-5-5"]["base_latency_s"] == pytest.approx(0.3, abs=1e-3)

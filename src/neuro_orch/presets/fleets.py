@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from neuro_orch.core.models import AgentProfile, Fleet, Provider
+from neuro_orch.presets.calibration import apply_calibration, load_calibration
 
 SKILLS: tuple[str, ...] = ("research", "code", "math", "writing", "factcheck", "summarize")
 
@@ -14,7 +15,8 @@ def _rel(**kw: float) -> dict[str, float]:
 
 
 # prices as of 2026-11, configurable
-_DEFAULT_AGENTS: tuple[AgentProfile, ...] = (
+# Speeds below are assumptions; measured ones from calibration.json replace them (see below).
+_ASSUMED_AGENTS: tuple[AgentProfile, ...] = (
     AgentProfile(
         id="opus",
         model="claude-opus-5-5",
@@ -98,6 +100,10 @@ _BENCH_LIMITS = {
     "local": (10**8, 10**5),
 }
 _BENCH_CONC = {"opus": 2, "sonnet": 3, "haiku": 4, "gpt-mini": 3, "llama-local": 1}
+
+
+# Measured latency/throughput (`neuro-orch calibrate`) override the assumed speeds above.
+_DEFAULT_AGENTS = apply_calibration(_ASSUMED_AGENTS, load_calibration())
 
 
 def _providers(limits: dict[str, tuple[int, int]]) -> dict[str, Provider]:

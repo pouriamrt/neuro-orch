@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import logging
 import os
@@ -34,6 +35,8 @@ from neuro_orch.execution.runners import (
 )
 from neuro_orch.interface.dashboard import load_events, replay, write_events
 from neuro_orch.planning import llm_plan, random_workflow, template
+from neuro_orch.presets.calibration import fit, probe, write_calibration
+from neuro_orch.presets.calibration import packaged_path as packaged_calibration_path
 from neuro_orch.presets.fleets import benchmark_fleet, cloud_fleet, default_fleet
 from neuro_orch.strategies import STRATEGIES
 
@@ -213,6 +216,48 @@ def report(
             f"{path} is not a benchmark results file ({type(exc).__name__}: {exc})"
         ) from None
     typer.echo(summary, nl=False)
+
+
+@app.command()
+def calibrate(
+    fleet_kind: Annotated[FleetKind, typer.Option("--fleet")] = FleetKind.cloud,
+    out: Annotated[
+        Path | None, typer.Option(help="Defaults to the packaged calibration.json.")
+    ] = None,
+) -> None:
+    """Measure each model's latency and tokens/sec with a few short real calls (costs cents)."""
+    fleet = _FLEETS[fleet_kind]()
+    target = out or packaged_calibration_path()
+    try:
+        LiteLLMRunner.preflight(fleet)
+        runner = LiteLLMRunner()
+        fitted: dict[str, tuple[float, float, int]] = {}
+        table = Table(title="calibration")
+        for col in ("model", "assumed latency / tok/s", "measured latency / tok/s", "samples"):
+            table.add_column(col)
+        for agent in sorted(
+            {a.model: a for a in fleet.agents if a.provider != "local"}.values(),
+            key=lambda a: a.model,
+        ):
+            samples = asyncio.run(probe(runner, agent))
+            if not samples:
+                err.print(f"[yellow]skipped {agent.model}: every probe failed[/]")
+                continue
+            latency, tps = fit(samples)
+            fitted[agent.model] = (latency, tps, len(samples))
+            table.add_row(
+                agent.model,
+                f"{agent.base_latency_s:.2f} s / {agent.tokens_per_sec:.0f}",
+                f"{latency:.2f} s / {tps:.0f}",
+                str(len(samples)),
+            )
+        if not fitted:
+            raise NeuroOrchError("no model could be calibrated")
+        write_calibration(target, fitted, datetime.date.today().isoformat())
+    except NeuroOrchError as exc:
+        raise _fail(str(exc)) from None
+    console.print(table)
+    console.print(f"calibration: {target}")
 
 
 @app.command()
