@@ -17,21 +17,22 @@ strategy. Every strategy faces the same realized token counts, failures and spaw
 numbers), so the comparison is paired. The fleet has rate limits, concurrency caps and a budget, all
 tight enough to bind.
 
-| strategy | makespan (s) | cost ($) | 429s | OOMs | budget violations | success rate |
-|---|---|---|---|---|---|---|
-| **ortools-rolling** | 117.6 | 0.0795 | 1.23 | 0.03 | 0.37 | 0.975 |
-| greedy-cheapest | 161.1 | 0.0794 | 9.73 | 0.05 | 0.38 | 0.965 |
-| greedy-heft | 142.0 | 0.0842 | 1.20 | 0.03 | 0.57 | 0.975 |
-| llm-router-mock | 464.9 | 0.7158 | 54.13 | 0.00 | 1.00 | 1.000 |
+| strategy | makespan (s) | cost ($) | $ per completed task | 429s | OOMs | budget violations | success rate |
+|---|---|---|---|---|---|---|---|
+| **ortools-rolling** | 117.6 | 0.0795 | 0.00274 | 1.23 | 0.03 | 0.37 | 0.975 |
+| greedy-cheapest | 161.1 | 0.0794 | 0.00278 | 9.73 | 0.05 | 0.38 | 0.965 |
+| greedy-heft | 142.0 | 0.0842 | 0.00290 | 1.20 | 0.03 | 0.57 | 0.975 |
+| llm-router-mock | 464.9 | 0.7158 | 0.02423 | 54.13 | 0.00 | 1.00 | 1.000 |
 
-Paired difference (baseline minus ortools-rolling), mean [95% bootstrap CI]. Positive means the baseline
-is higher:
+Paired difference (baseline minus ortools-rolling), mean [95% CI]. The bootstrap resamples the 20 DAGs,
+with each DAG's 3 realizations averaged first, because runs of the same DAG are not independent.
+Positive means the baseline is higher:
 
-| baseline | makespan (s) | cost ($) | 429s | OOMs | budget violations | success rate |
-|---|---|---|---|---|---|---|
-| greedy-cheapest | 43.5 [20.9, 68.0] | -0.0000 [-0.0031, 0.0028] | 8.50 [5.65, 11.68] | 0.02 [-0.03, 0.07] | 0.02 [-0.08, 0.12] | -0.010 [-0.031, 0.002] |
-| greedy-heft | 24.4 [8.5, 41.4] | 0.0047 [0.0029, 0.0067] | -0.03 [-0.43, 0.38] | 0.00 [-0.05, 0.05] | 0.20 [0.10, 0.32] | -0.000 [-0.002, 0.001] |
-| llm-router-mock | 347.3 [318.6, 378.2] | 0.6363 [0.5864, 0.6871] | 52.90 [47.23, 58.88] | -0.03 [-0.08, 0.00] | 0.63 [0.52, 0.75] | 0.025 [0.004, 0.056] |
+| baseline | makespan (s) | cost ($) | $ per completed task | 429s | OOMs | budget violations | success rate |
+|---|---|---|---|---|---|---|---|
+| greedy-cheapest | 43.5 [15.0, 76.1] | -0.0000 [-0.0040, 0.0043] | 0.00004 [-0.00008, 0.00020] | 8.50 [4.18, 13.28] | 0.02 [-0.03, 0.07] | 0.02 [-0.10, 0.17] | -0.010 [-0.031, 0.002] |
+| greedy-heft | 24.4 [7.4, 42.0] | 0.0047 [0.0025, 0.0070] | 0.00016 [0.00008, 0.00023] | -0.03 [-0.38, 0.28] | 0.00 [-0.05, 0.05] | 0.20 [0.08, 0.33] | -0.000 [-0.002, 0.001] |
+| llm-router-mock | 347.3 [303.6, 393.8] | 0.6363 [0.5533, 0.7196] | 0.02149 [0.02005, 0.02295] | 52.90 [43.82, 62.83] | -0.03 [-0.08, 0.00] | 0.63 [0.52, 0.75] | 0.025 [0.004, 0.055] |
 
 `neuro-orch report results/benchmark-0.json` generates both tables. The raw per-run numbers are in
 [`results/benchmark-0.json`](results/benchmark-0.json).
@@ -40,11 +41,11 @@ How to read them:
 
 - `greedy-heft` is the strongest baseline. It ranks tasks by upward rank, picks the agent that finishes
   earliest, and respects concurrency, the same rate-window shadow and a budget reserve. CP-SAT finishes
-  17% sooner and costs 5.6% less, and both confidence intervals exclude zero. It also breaks the budget
+  17% sooner and costs 5.6% less, and both confidence intervals exclude zero after resampling by DAG. It also breaks the budget
   on 12 fewer of the 60 runs. 429s, OOMs and success rate are statistically tied.
 - Against `greedy-cheapest`, cost and success rate are tied. CP-SAT is 43.5 s faster and takes 8.5
   fewer 429s per run, because greedy-cheapest ignores rate windows.
-- `llm-router-mock` has the best success rate: 1.000 against 0.975 (CI [0.004, 0.056]). It always sends
+- `llm-router-mock` has the best success rate: 1.000 against 0.975 (CI [0.004, 0.055]). It always sends
   a task to its most reliable model. That costs 9× as much, takes 4× as long, and draws 54 429s per
   run, because it ignores capacity.
 - CP-SAT re-solves about 20 times per run, with a median solve time of 23 ms and a p95 of 129 ms.
@@ -73,7 +74,9 @@ uv run neuro-orch benchmark --seed 0      # about 80 s on a laptop
 cmp results/benchmark-0.json <(git show HEAD:results/benchmark-0.json)
 ```
 
-`benchmark-0.json` is byte-identical across reruns and across interpreter hash seeds; the test
+Verified on Windows 11 with Python 3.14 and ortools 9.15.6755: `benchmark-0.json` is byte-identical
+across reruns and across interpreter hash seeds. Another platform or ortools build may take a different
+search path and produce different numbers, so treat the committed file as the reference. The test
 `tests/integration/test_end_to_end.py` checks this. Two things make it hold. CP-SAT runs with one worker
 and a deterministic-time budget, because the 8-worker portfolio returns different optimal plans run to
 run. Every random draw is seeded from `blake2b`, never from `hash()`.
@@ -101,8 +104,9 @@ uv run neuro-orch benchmark --seed 1000 --n 5 --out results/runs   # quick check
 uv run python examples/quickstart.py                          # the Python API in 40 lines
 ```
 
-Running against real models with `--runner litellm` needs `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`;
-the CLI checks for them before making any call. `--planner llm --goal "..."` asks a model to break a goal
+Running against real models with `--runner litellm` needs the key of every provider in the fleet. The
+default fleet needs both `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and its `ollama/llama3` agent needs a
+local Ollama server. The CLI checks the keys before making any call. `--planner llm --goal "..."` asks a model to break a goal
 down into a DAG. The result is checked against the schema, cycles and known skills, with one retry on
 failure.
 
@@ -128,8 +132,8 @@ failure.
 - Budget: `Σ cost[t,a]·x[t,a] ≤ remaining budget`, in integer micro-dollars. The estimated cost of
   work already running is reserved first.
 - Objective: a weighted sum of makespan, cost and risk, where risk is
-  `Σ (1 - reliability)·priority·x`. Each term is divided by its lower bound so the weights mean what they
-  say.
+  `Σ (1 - reliability)·priority·x`. Each term is divided by its lower bound. That makes terms with a tiny
+  lower bound (risk) weigh more than their nominal weight, which is why the weights were tuned (above).
 - Infeasibility: if the budget or deadline cannot be met, a second, lexicographic solve runs: first
   minimize the slack (each slack scaled to its own unit), then fix it and optimize the objective. The
   families with slack above zero are reported as the bottleneck. CP-SAT's assumption cores came back
@@ -183,7 +187,7 @@ examples/          runnable API example
 results/           published benchmark JSON and the demo recording
 ```
 
-Development: `uv run pytest` (161 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
+Development: `uv run pytest` (163 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
 
 ## Limitations
 
@@ -194,7 +198,10 @@ Development: `uv run pytest` (161 tests, 96% coverage), `uv run ruff check .`, `
   [`presets/fleets.py`](src/neuro_orch/presets/fleets.py).
 - The budget only covers the tasks known at the start. Spawned fact-check tasks cost extra, which is one
   reason every strategy overruns the budget on some runs.
-- No recorded run of the LLM planner is published yet, because it needs an API key.
+- The real-API paths (`--runner litellm`, `--planner llm`) are unit-tested with mocks but have not been
+  run against live providers. No recorded LLM-planner run is published yet.
+- CI is configured for Linux and Windows but has not run yet; everything above was verified on one
+  Windows machine. The demo is an asciinema cast; there is no GIF.
 
 ## License
 

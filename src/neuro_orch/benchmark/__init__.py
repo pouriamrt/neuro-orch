@@ -6,7 +6,7 @@ from neuro_orch.benchmark.metrics import (
     metrics_from_events,
     paired_bootstrap_ci,
 )
-from neuro_orch.benchmark.report import REFERENCE, markdown_summary, render_table, write_results
+from neuro_orch.benchmark.report import REFERENCE, markdown_summary, write_results
 from neuro_orch.benchmark.runner import (
     BenchmarkConfig,
     BenchmarkResult,
@@ -26,7 +26,6 @@ __all__ = [
     "markdown_summary",
     "metrics_from_events",
     "paired_bootstrap_ci",
-    "render_table",
     "run_benchmark",
     "write_results",
 ]

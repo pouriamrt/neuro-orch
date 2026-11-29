@@ -15,7 +15,6 @@ from neuro_orch.benchmark import (
     budget_for,
     metrics_from_events,
     paired_bootstrap_ci,
-    render_table,
     run_benchmark,
     write_results,
 )
@@ -104,9 +103,18 @@ def test_write_results_excludes_timing(tmp_path: Path) -> None:
     assert (tmp_path / "again" / "benchmark-42.json").read_text("utf-8") == text
 
 
-def test_render_table_has_ci_vs_reference() -> None:
-    table = render_table(_result())
-    assert len(table.rows) == 2 and len(table.columns) == 1 + len(benchmark.METRICS)
+def test_cis_resample_dags_not_runs() -> None:
+    # 2 DAGs x 3 realizations: the CI is over the 2 per-DAG means, not the 6 runs.
+    def m(mk: float) -> RunMetrics:
+        return RunMetrics(mk, 1.0, 0.5, 0, 0, 0.0, 0, 1.0, 0, (), 0.0)
+
+    ref = [m(10.0)] * 6
+    other = [m(11.0), m(12.0), m(13.0), m(20.0), m(20.0), m(20.0)]
+    res = BenchmarkResult(
+        cfg=BenchmarkConfig(n_dags=2, n_realizations=3),
+        runs={"ortools-rolling": ref, "greedy-heft": other},
+    )
+    assert benchmark.report._paired(res, "greedy-heft", "makespan") == [2.0, 10.0]
 
 
 def test_run_benchmark_with_fake_engine(monkeypatch: pytest.MonkeyPatch) -> None:

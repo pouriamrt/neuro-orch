@@ -46,6 +46,7 @@ def test_run_no_eligible_agent_friendly(monkeypatch: pytest.MonkeyPatch, tmp_pat
         return Workflow(id="llm", tasks=(mk_task("see", skills=("vision",)),))
 
     monkeypatch.setattr(cli, "llm_plan", fake_plan)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     args = ["run", "--planner", "llm", "--goal", "look at it", "--log", str(tmp_path / "x.jsonl")]
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 2
@@ -147,3 +148,19 @@ def test_replay_of_empty_log_fails(tmp_path: Path) -> None:
     empty.write_text('{"not": "an event"}\n', encoding="utf-8")
     result = runner.invoke(cli.app, ["replay", str(empty)])
     assert result.exit_code == 2 and "no events" in result.output
+
+
+def test_llm_planner_needs_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    result = runner.invoke(cli.app, ["run", "--planner", "llm", "--goal", "x"])
+    assert result.exit_code == 2 and "ANTHROPIC_API_KEY" in result.output
+
+
+def test_llm_planner_sdk_error_is_friendly(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def boom(goal: str, **_: object) -> Workflow:
+        raise RuntimeError("401 invalid x-api-key")
+
+    monkeypatch.setattr(cli, "llm_plan", boom)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "bad")
+    result = runner.invoke(cli.app, ["run", "--planner", "llm", "--goal", "x"])
+    assert result.exit_code == 2 and "401" in result.output and "Traceback" not in result.output

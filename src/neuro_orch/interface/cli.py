@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import sys
 from enum import StrEnum
 from pathlib import Path
@@ -19,7 +20,6 @@ from neuro_orch.benchmark import (
     BenchmarkConfig,
     markdown_summary,
     metrics_from_events,
-    render_table,
     run_benchmark,
     write_results,
 )
@@ -42,6 +42,7 @@ console = Console()
 err = Console(stderr=True)
 
 EXIT_USAGE = 2
+PLANNER_KEY_ENV = "ANTHROPIC_API_KEY"  # llm_plan defaults to claude-sonnet-5-5
 
 
 class PlannerKind(StrEnum):
@@ -81,7 +82,14 @@ def _workflow(
     if planner is PlannerKind.llm:
         if not goal:
             raise NeuroOrchError("--planner llm needs --goal")
-        return asyncio.run(llm_plan(goal))
+        if not os.environ.get(PLANNER_KEY_ENV):
+            raise NeuroOrchError(f"--planner llm needs {PLANNER_KEY_ENV} set")
+        try:
+            return asyncio.run(llm_plan(goal))
+        except NeuroOrchError:
+            raise
+        except Exception as exc:  # network/auth/SDK errors: report, don't traceback
+            raise NeuroOrchError(f"LLM planner call failed: {type(exc).__name__}: {exc}") from exc
     if template_name is not None:
         return template(template_name)
     return random_workflow(0 if random_seed is None else random_seed)
@@ -179,7 +187,7 @@ def benchmark(
     except NeuroOrchError as exc:
         raise _fail(str(exc)) from None
     bench_path, timing_path = write_results(result, out)
-    console.print(render_table(result))
+    typer.echo(markdown_summary(json.loads(bench_path.read_text(encoding="utf-8"))))
     console.print(f"results: {bench_path}  timing: {timing_path}")
 
 

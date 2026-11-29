@@ -1,4 +1,4 @@
-"""Results files and the comparison table.
+"""Results files and the markdown report.
 
 Only deterministic metrics go to ``benchmark-<seed>.json`` (byte-identical on rerun);
 wall-clock solver time goes to ``timing-<seed>.json``.
@@ -13,8 +13,6 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
-
-from rich.table import Table
 
 from neuro_orch.benchmark.metrics import METRICS, paired_bootstrap_ci
 from neuro_orch.benchmark.runner import BenchmarkResult
@@ -56,6 +54,7 @@ def write_results(result: BenchmarkResult, out_dir: Path) -> tuple[Path, Path]:
             del row["solver_ms"]  # wall-clock: timing file only
             rows.append(row)
         bench["strategies"][name] = rows
+        bench["paired_ci_method"] = "percentile bootstrap over DAGs; realizations averaged per DAG"
         if name != REFERENCE:
             bench.setdefault("paired_ci_vs_reference", {})[name] = _paired_cis(result, name)
         ms = sorted(x for m in runs for x in m.solver_ms)
@@ -72,13 +71,26 @@ def write_results(result: BenchmarkResult, out_dir: Path) -> tuple[Path, Path]:
 
 
 def _paired(result: BenchmarkResult, name: str, metric: str) -> list[float]:
-    """Per-run (strategy - reference) differences, skipping pairs where either side is None."""
+    """Per-DAG mean of (strategy - reference) over its realizations.
+
+    The realizations of one DAG share that DAG, so they are not independent samples; the
+    bootstrap resamples DAGs (a cluster bootstrap), not runs. Pairs with a None side are skipped.
+    """
     ref = result.runs.get(REFERENCE, [])
     runs = result.runs[name]
     if len(ref) != len(runs):
         return []
-    pairs = ((getattr(m, metric), getattr(r, metric)) for m, r in zip(runs, ref, strict=True))
-    return [float(a) - float(b) for a, b in pairs if a is not None and b is not None]
+    k = max(1, result.cfg.n_realizations)
+    out: list[float] = []
+    for i in range(0, len(runs), k):
+        pairs = [
+            (getattr(m, metric), getattr(r, metric))
+            for m, r in zip(runs[i : i + k], ref[i : i + k], strict=True)
+        ]
+        diffs = [float(a) - float(b) for a, b in pairs if a is not None and b is not None]
+        if diffs:
+            out.append(statistics.fmean(diffs))
+    return out
 
 
 def _paired_cis(result: BenchmarkResult, name: str) -> dict[str, list[float] | None]:
@@ -89,34 +101,10 @@ def _paired_cis(result: BenchmarkResult, name: str) -> dict[str, list[float] | N
     return out
 
 
-def render_table(result: BenchmarkResult) -> Table:
-    """Mean +/- std per metric; a second line gives the paired 95% CI of (strategy - reference)."""
-    table = Table(title="neuro-orch benchmark (mean ± std; Δ vs ortools-rolling [95% CI])")
-    table.add_column("strategy")
-    for metric in METRICS:
-        table.add_column(metric, justify="right")
-    ref = result.runs.get(REFERENCE)
-    for name, runs in sorted(result.runs.items()):
-        cells = [name]
-        for metric in METRICS:
-            vals = [float(v) for m in runs if (v := getattr(m, metric)) is not None]
-            if not vals:
-                cells.append("n/a")
-                continue
-            std = statistics.stdev(vals) if len(vals) > 1 else 0.0
-            text = f"{statistics.fmean(vals):.4g} ± {std:.3g}"
-            diffs = _paired(result, name, metric) if ref is not None and name != REFERENCE else []
-            if diffs:
-                mean, lo, hi = paired_bootstrap_ci(diffs)
-                text += f"\nΔ {mean:.3g} [{lo:.3g}, {hi:.3g}]"
-            cells.append(text)
-        table.add_row(*cells)
-    return table
-
-
 _MD_METRICS = (
     ("makespan", "makespan (s)", "{:.1f}"),
     ("cost_usd", "cost ($)", "{:.4f}"),
+    ("cost_per_completed_usd", "$ per completed task", "{:.5f}"),
     ("n_429", "429s", "{:.2f}"),
     ("n_oom", "OOMs", "{:.2f}"),
     ("budget_violations", "budget violations", "{:.2f}"),
@@ -138,7 +126,11 @@ def markdown_summary(bench_json: dict[str, Any]) -> str:
             cells.append(fmt.format(statistics.fmean(vals)) if vals else "n/a")
         label = f"**{name}**" if name == REFERENCE else name
         lines.append(f"| {label} | " + " | ".join(cells) + " |")
-    lines += ["", f"Paired difference (baseline - {REFERENCE}), mean [95% CI]:", ""]
+    lines += [
+        "",
+        f"Paired difference (baseline - {REFERENCE}), mean [95% CI, resampling DAGs]:",
+        "",
+    ]
     lines += [head.replace("strategy", "baseline"), lines[1]]
     for name in order[1:]:
         cis = bench_json["paired_ci_vs_reference"][name]
