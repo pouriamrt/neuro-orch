@@ -1,16 +1,179 @@
-"""Command-line interface. Commands are added in later tasks (run, replay, benchmark)."""
+"""Command-line interface: ``run`` a workflow, ``replay`` its log, ``benchmark`` the strategies."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sys
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated
 
 import typer
+from rich.console import Console
+from rich.table import Table
 
 from neuro_orch import __version__
+from neuro_orch.benchmark import (
+    BenchmarkConfig,
+    metrics_from_events,
+    render_table,
+    run_benchmark,
+    write_results,
+)
+from neuro_orch.core.models import Event, NeuroOrchError, Workflow
+from neuro_orch.core.state import Clock, RealClock, VirtualClock
+from neuro_orch.execution.engine import run_workflow
+from neuro_orch.execution.runners import (
+    BaseAgentRunner,
+    LiteLLMRunner,
+    MockEnvironment,
+    MockStochasticRunner,
+)
+from neuro_orch.interface.dashboard import load_events, replay, write_events
+from neuro_orch.planning import llm_plan, random_workflow, template
+from neuro_orch.presets.fleets import benchmark_fleet, default_fleet
+from neuro_orch.strategies import STRATEGIES
 
 app = typer.Typer(name="neuro-orch", no_args_is_help=True, add_completion=False)
+console = Console()
+err = Console(stderr=True)
+
+EXIT_USAGE = 2
+
+
+class PlannerKind(StrEnum):
+    templates = "templates"
+    llm = "llm"
+
+
+class RunnerKind(StrEnum):
+    mock = "mock"
+    litellm = "litellm"
+
+
+class FleetKind(StrEnum):
+    default = "default"
+    benchmark = "benchmark"
 
 
 @app.callback()
-def _root() -> None:
+def _root(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:
     """CP-SAT rolling-horizon scheduler for multi-agent LLM workflows."""
-    # A callback keeps Typer in group mode even while only one command exists.
+    for stream in (sys.stdout, sys.stderr):
+        # Windows consoles default to cp1252, which cannot print the dashboard's glyphs.
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+    logging.basicConfig(level=logging.INFO if verbose else logging.WARNING)
+
+
+def _fail(message: str) -> typer.Exit:
+    err.print(f"[bold red]error:[/] {message}", highlight=False)
+    return typer.Exit(EXIT_USAGE)
+
+
+def _workflow(
+    template_name: str | None, random_seed: int | None, planner: PlannerKind, goal: str | None
+) -> Workflow:
+    if planner is PlannerKind.llm:
+        if not goal:
+            raise NeuroOrchError("--planner llm needs --goal")
+        return asyncio.run(llm_plan(goal))
+    if template_name is not None:
+        return template(template_name)
+    return random_workflow(0 if random_seed is None else random_seed)
+
+
+def _summary(events: list[Event], budget: float | None) -> Table:
+    m = metrics_from_events(events, budget)
+    table = Table(title="run summary", show_header=False)
+    per = "n/a" if m.cost_per_completed_usd is None else f"${m.cost_per_completed_usd:.4f}"
+    for key, value in (
+        ("makespan", f"{m.makespan:.1f} s"),
+        ("cost", f"${m.cost_usd:.4f} ({per} per completed task)"),
+        ("success", f"{m.success_rate:.0%}"),
+        ("429s / OOMs", f"{m.n_429} / {m.n_oom}"),
+        ("re-solves", str(m.n_resolves)),
+    ):
+        table.add_row(key, value)
+    return table
+
+
+@app.command()
+def run(
+    template_name: Annotated[str | None, typer.Option("--template", help="Template name.")] = None,
+    random_seed: Annotated[int | None, typer.Option(help="Random DAG seed.")] = None,
+    planner: Annotated[PlannerKind, typer.Option()] = PlannerKind.templates,
+    goal: Annotated[str | None, typer.Option(help="Goal text for --planner llm.")] = None,
+    runner_kind: Annotated[RunnerKind, typer.Option("--runner")] = RunnerKind.mock,
+    fleet_kind: Annotated[FleetKind, typer.Option("--fleet")] = FleetKind.default,
+    strategy: Annotated[str, typer.Option(help="Scheduling strategy.")] = "ortools-rolling",
+    budget: Annotated[float | None, typer.Option(help="Dollar budget.")] = None,
+    seed: Annotated[int, typer.Option(help="Environment seed (mock runner).")] = 0,
+    log: Annotated[Path | None, typer.Option(help="Event log path (JSONL).")] = None,
+) -> None:
+    """Plan and execute one workflow, then write its event log."""
+    try:
+        if strategy not in STRATEGIES:
+            raise NeuroOrchError(f"unknown strategy {strategy!r}; valid: {', '.join(STRATEGIES)}")
+        fleet = benchmark_fleet() if fleet_kind is FleetKind.benchmark else default_fleet()
+        wf = _workflow(template_name, random_seed, planner, goal)
+        if budget is not None:
+            wf = wf.model_copy(update={"budget_usd": budget})
+        backend: BaseAgentRunner
+        clock: Clock
+        if runner_kind is RunnerKind.litellm:
+            LiteLLMRunner.preflight(fleet)
+            backend, clock = LiteLLMRunner(), RealClock()
+        else:
+            backend, clock = MockStochasticRunner(MockEnvironment(seed, fleet)), VirtualClock()
+        events = asyncio.run(
+            run_workflow(wf, fleet, STRATEGIES[strategy](), backend, clock, seed=seed)
+        )
+    except NeuroOrchError as exc:
+        raise _fail(str(exc)) from None
+    out = log or Path("results/runs") / f"run-{wf.id}-{seed}.jsonl"
+    write_events(out, events)
+    console.print(_summary(events, wf.budget_usd))
+    console.print(f"event log: {out}")
+
+
+@app.command(name="replay")
+def replay_cmd(
+    path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Event log (JSONL).")],
+    speed: Annotated[float, typer.Option(help="Playback speed multiplier.")] = 20.0,
+    record: Annotated[Path | None, typer.Option(help="Write an asciinema v2 cast.")] = None,
+) -> None:
+    """Replay a recorded run as a live dashboard."""
+    try:
+        replay(load_events(path), speed=speed, record=record)
+    except NeuroOrchError as exc:
+        raise _fail(str(exc)) from None
+
+
+@app.command()
+def benchmark(
+    seed: Annotated[int, typer.Option(help="First DAG seed (tune on 1000+, report on 0).")] = 0,
+    n: Annotated[int, typer.Option(help="Number of DAGs.")] = 20,
+    realizations: Annotated[int, typer.Option(help="Realizations per DAG.")] = 3,
+    out: Annotated[Path, typer.Option(help="Results directory.")] = Path("results"),
+) -> None:
+    """Compare every strategy on seeded random DAGs; writes benchmark and timing JSON."""
+    cfg = BenchmarkConfig(base_seed=seed, n_dags=n, n_realizations=realizations)
+    try:
+        result = run_benchmark(
+            cfg,
+            STRATEGIES,
+            workflow_factory=random_workflow,
+            fleet=benchmark_fleet(),
+            runner_factory=lambda s, f: MockStochasticRunner(MockEnvironment(s, f)),
+        )
+    except NeuroOrchError as exc:
+        raise _fail(str(exc)) from None
+    bench_path, timing_path = write_results(result, out)
+    console.print(render_table(result))
+    console.print(f"results: {bench_path}  timing: {timing_path}")
 
 
 @app.command()
