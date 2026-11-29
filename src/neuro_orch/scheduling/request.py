@@ -15,7 +15,8 @@ from neuro_orch.core.models import (
 
 @dataclass(frozen=True)
 class SolverConfig:
-    weights: tuple[float, float, float] = (0.5, 0.3, 0.2)  # makespan, cost, risk
+    # (makespan, cost, risk); tuned on seeds 1000-1019 only, never on the reporting seeds 0-19.
+    weights: tuple[float, float, float] = (0.45, 0.45, 0.1)
     context_margin: float = 0.2
     # One worker + a deterministic-time budget is the only reproducible *and* fast setup measured:
     # the 8-worker portfolio returns different (equally optimal) plans run to run, and
