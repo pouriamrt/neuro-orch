@@ -54,79 +54,142 @@ flowchart LR
 
 What makes it worth a look:
 
-- Against a capacity-aware HEFT baseline, it finishes **17% sooner** and costs **5.6% less**, with paired
-  95% CIs that exclude zero ([results](#results)).
+- Against a capacity-aware HEFT baseline, it finishes **45% sooner** and costs **11% less**, with
+  paired 95% CIs that exclude zero ([results](#results)).
 - Provider rate limits are encoded exactly. Each request gets a 60-second interval, and cumulative
   constraints handle the sliding TPM/RPM window, so there are no time buckets.
+- Re-planning is not free. A solve-once ablation is faster than the rolling planner, and the logs show
+  why: budget relaxation ([ablations](#ablations-what-re-planning-buys)).
 - The numbers are reproducible: `results/benchmark-0.json` is byte-identical on rerun, and a test checks
-  it across interpreter hash seeds.
-- The comparison is honest. Tuning and reporting seeds are disjoint, the baselines are not strawmen,
-  and the one metric a baseline wins is reported.
+  it across interpreter hash seeds. Model speeds are measured, not assumed.
 
-**Contents:** [Results](#results) · [Install and use](#install-and-use) · [How it works](#how-it-works) ·
+**Contents:** [Results](#results) · [Ablations](#ablations-what-re-planning-buys) ·
+[Install and use](#install-and-use) · [How it works](#how-it-works) · [Live run](#a-live-run) ·
 [Project layout](#project-layout) · [Limitations](#limitations)
 
 ## Results
 
 Each strategy ran 20 random DAGs (15 to 40 tasks), each with 3 random realizations, for 60 runs per
 strategy. Every strategy faces the same realized token counts, failures and spawned tasks (common random
-numbers), so the comparison is paired. The fleet has rate limits, concurrency caps and a budget, all
-tight enough to bind.
+numbers), so the comparison is paired. The fleet uses measured model speeds
+([calibration](#model-speeds-are-measured)) and has rate limits, concurrency caps and a budget, all tight
+enough to bind. Confidence intervals resample the 20 DAGs, with each DAG's 3 realizations averaged
+first, because runs of the same DAG are not independent.
 
 | strategy | makespan (s) | cost ($) | $ per completed task | 429s | OOMs | budget violations | success rate |
 |---|---|---|---|---|---|---|---|
-| **ortools-rolling** | 117.6 | 0.0795 | 0.00274 | 1.23 | 0.03 | 0.37 | 0.975 |
-| greedy-cheapest | 161.1 | 0.0794 | 0.00278 | 9.73 | 0.05 | 0.38 | 0.965 |
-| greedy-heft | 142.0 | 0.0842 | 0.00290 | 1.20 | 0.03 | 0.57 | 0.975 |
-| llm-router-mock | 464.9 | 0.7158 | 0.02423 | 54.13 | 0.00 | 1.00 | 1.000 |
+| **ortools-rolling** | 123.2 | 0.0798 | 0.00276 | 1.32 | 0.02 | 0.38 | 0.974 |
+| greedy-cheapest | 167.7 | 0.0808 | 0.00282 | 10.53 | 0.05 | 0.42 | 0.976 |
+| greedy-heft | 221.9 | 0.0900 | 0.00312 | 0.78 | 0.03 | 0.73 | 0.970 |
+| llm-router-mock | 183.8 | 0.7158 | 0.02423 | 38.35 | 0.00 | 1.00 | 1.000 |
 
-Paired difference (baseline minus ortools-rolling), mean [95% CI]. The bootstrap resamples the 20 DAGs,
-with each DAG's 3 realizations averaged first, because runs of the same DAG are not independent.
-Positive means the baseline is higher:
+Paired difference (strategy - ortools-rolling), mean [95% CI, resampling DAGs]:
 
-| baseline | makespan (s) | cost ($) | $ per completed task | 429s | OOMs | budget violations | success rate |
+| vs reference | makespan (s) | cost ($) | $ per completed task | 429s | OOMs | budget violations | success rate |
 |---|---|---|---|---|---|---|---|
-| greedy-cheapest | 43.5 [15.0, 76.1] | -0.0000 [-0.0040, 0.0043] | 0.00004 [-0.00008, 0.00020] | 8.50 [4.18, 13.28] | 0.02 [-0.03, 0.07] | 0.02 [-0.10, 0.17] | -0.010 [-0.031, 0.002] |
-| greedy-heft | 24.4 [7.4, 42.0] | 0.0047 [0.0025, 0.0070] | 0.00016 [0.00008, 0.00023] | -0.03 [-0.38, 0.28] | 0.00 [-0.05, 0.05] | 0.20 [0.08, 0.33] | -0.000 [-0.002, 0.001] |
-| llm-router-mock | 347.3 [303.6, 393.8] | 0.6363 [0.5533, 0.7196] | 0.02149 [0.02005, 0.02295] | 52.90 [43.82, 62.83] | -0.03 [-0.08, 0.00] | 0.63 [0.52, 0.75] | 0.025 [0.004, 0.055] |
+| greedy-cheapest | 44.6 [22.8, 71.7] | 0.0011 [-0.0036, 0.0064] | 0.00006 [-0.00012, 0.00029] | 9.22 [4.48, 14.73] | 0.03 [0.00, 0.08] | 0.03 [-0.10, 0.18] | 0.001 [0.000, 0.003] |
+| greedy-heft | 98.8 [59.9, 140.6] | 0.0103 [0.0073, 0.0133] | 0.00036 [0.00026, 0.00045] | -0.53 [-1.05, -0.10] | 0.02 [0.00, 0.05] | 0.35 [0.20, 0.50] | -0.004 [-0.010, 0.000] |
+| llm-router-mock | 60.6 [35.5, 85.0] | 0.6360 [0.5525, 0.7195] | 0.02148 [0.02003, 0.02294] | 37.03 [30.50, 43.90] | -0.02 [-0.05, 0.00] | 0.62 [0.52, 0.72] | 0.026 [0.005, 0.054] |
 
-`neuro-orch report results/benchmark-0.json` generates both tables. The raw per-run numbers are in
-[`results/benchmark-0.json`](results/benchmark-0.json).
+Per-DAG outcomes (DAG mean over realizations; tie = within 0.5%):
+
+| vs reference | makespan (rolling better / other better / tie) | cost_usd (rolling better / other better / tie) |
+|---|---|---|
+| greedy-cheapest | 16 / 4 / 0 | 7 / 13 / 0 |
+| greedy-heft | 17 / 2 / 1 | 19 / 1 / 0 |
+| llm-router-mock | 17 / 3 / 0 | 20 / 0 / 0 |
+
+`neuro-orch report results/benchmark-0.json` generates every table in this section. The raw per-run
+numbers are in [`results/benchmark-0.json`](results/benchmark-0.json).
 
 How to read them:
 
 - `greedy-heft` is the strongest baseline. It ranks tasks by upward rank, picks the agent that finishes
-  earliest, and respects concurrency, the same rate-window shadow and a budget reserve. CP-SAT finishes
-  17% sooner and costs 5.6% less, and both confidence intervals exclude zero after resampling by DAG. It also breaks the budget
-  on 12 fewer of the 60 runs. 429s, OOMs and success rate are statistically tied.
-- Against `greedy-cheapest`, cost and success rate are tied. CP-SAT is 43.5 s faster and takes 8.5
-  fewer 429s per run, because greedy-cheapest ignores rate windows.
-- `llm-router-mock` has the best success rate: 1.000 against 0.975 (CI [0.004, 0.055]). It always sends
-  a task to its most reliable model. That costs 9× as much, takes 4× as long, and draws 54 429s per
-  run, because it ignores capacity.
-- CP-SAT re-solves about 20 times per run, with a median solve time of 23 ms and a p95 of 129 ms.
-  Solver wall time goes in [`results/timing-0.json`](results/timing-0.json) and is not charged to the
-  simulated clock.
+  earliest, and respects concurrency, the same rate-window shadow and a budget reserve that includes
+  running work. CP-SAT finishes 98.8 s sooner on average (CI [59.9, 140.6]) and costs 11% less, and it
+  is faster on 17 of the 20 DAGs. HEFT takes fewer 429s, 0.53 per run (CI [0.10, 1.05]), because its
+  greedy choices leave more slack in the rate windows.
+- Against `greedy-cheapest`, cost is tied. CP-SAT is 44.6 s faster and takes 9.2 fewer 429s per run,
+  because greedy-cheapest ignores rate windows. greedy-cheapest wins on cost on 13 of 20 DAGs, by small
+  margins.
+- `llm-router-mock` has the best success rate: 1.000 against 0.974 (CI [0.005, 0.054]). It always sends
+  a task to its most reliable model, which costs 9× as much and draws 38 429s per run, because it
+  ignores capacity.
+
+### Ablations: what re-planning buys
+
+Two variants ran on the same seeds and random numbers and are reported apart from the comparison.
+`ortools-static` solves the same CP-SAT model once at t=0 and never re-solves. Spawned subtasks, which
+its plan cannot know about, go to the cheapest eligible agent: 2.57 tasks per run on average.
+`ortools-rolling-risk0` drops the risk term from the objective, as a post-hoc sensitivity check.
+
+Ablations (same seeds and random numbers, reported apart from the comparison):
+
+| strategy | makespan (s) | cost ($) | $ per completed task | 429s | OOMs | budget violations | success rate |
+|---|---|---|---|---|---|---|---|
+| ortools-rolling-risk0 | 113.6 | 0.0768 | 0.00268 | 1.18 | 0.03 | 0.27 | 0.973 |
+| ortools-static | 98.5 | 0.0817 | 0.00285 | 1.53 | 0.02 | 0.38 | 0.964 |
+
+Tasks per run dispatched without a CP-SAT plan: ortools-rolling-risk0 0.00, ortools-static 2.57.
+
+| vs reference | makespan (s) | cost ($) | $ per completed task | 429s | OOMs | budget violations | success rate |
+|---|---|---|---|---|---|---|---|
+| ortools-rolling-risk0 | -9.6 [-19.2, -1.3] | -0.0030 [-0.0048, -0.0015] | -0.00008 [-0.00013, -0.00004] | -0.13 [-0.55, 0.23] | 0.02 [0.00, 0.05] | -0.12 [-0.20, -0.03] | -0.002 [-0.005, 0.001] |
+| ortools-static | -24.6 [-42.6, -8.8] | 0.0019 [-0.0020, 0.0058] | 0.00009 [-0.00001, 0.00022] | 0.22 [-0.22, 0.63] | 0.00 [0.00, 0.00] | 0.00 [-0.08, 0.10] | -0.011 [-0.032, 0.001] |
+
+| vs reference | makespan (rolling better / other better / tie) | cost_usd (rolling better / other better / tie) |
+|---|---|---|
+| ortools-rolling-risk0 | 4 / 12 / 4 | 0 / 15 / 5 |
+| ortools-static | 5 / 14 / 1 | 12 / 6 / 2 |
+
+The static variant is faster than the rolling planner: 24.6 s on average (CI [8.8, 42.6]), and faster on
+14 of the 20 DAGs. Cost and success rate are tied. The per-run logs point to the cause. When realized
+spending runs past what the remaining budget allows, the re-solve's lexicographic relaxation first
+minimizes the overspend, and that moves every remaining task to its cheapest, slowest agent. The static
+plan never sees the realized spend. In the 19 rolling runs with at least one budget relaxation, static is
+61.4 s faster. In the 41 runs without one, the gap is 7.6 s. Across runs, the number of budget
+relaxations correlates with the gap at r = -0.50. These numbers are in `analysis.budget_panic` in the
+results file.
+
+Dropping the risk term makes plans 9.6 s faster (CI [1.3, 19.2]) and slightly cheaper, with a success
+rate that is statistically tied. It was evaluated after the fact on the reporting seeds and did not
+change any default.
+
+### Solver overhead
+
+The rolling planner re-solves about 21 times per run. Median solve time is 15 ms, the 99th percentile
+581 ms and the slowest solve 1.7 s. Summed per run that is 0.83 s on average and 6.4 s at most, against
+an average makespan of 123 s. Solver time is not charged to the simulated clock.
+[`results/timing-0.json`](results/timing-0.json) also gives, per run, makespan plus total solve time as a
+pessimistic bound, as if every solve blocked dispatching.
 
 ### What was tuned, and on which seeds
 
-The benchmark fleet, the budget rule (1.25× the cheapest paid assignment) and the objective weights were
-tuned only on DAG seeds 1000-1019. The tables use seeds 0-19, which were not used for tuning.
+The benchmark fleet's limits, the budget rule (1.25× the cheapest paid assignment) and the objective
+weights were tuned only on DAG seeds 1000-1019. The tables use seeds 0-19, which were not used for
+tuning. The objective weights moved from `(0.5, 0.3, 0.2)` to `(0.45, 0.45, 0.1)` for makespan, cost and
+risk, because the risk term's tiny lower bound made it dominate.
 
-The objective weights moved from `(0.5, 0.3, 0.2)` to `(0.45, 0.45, 0.1)` for makespan, cost and risk.
-Each term is normalized by its lower bound, and with the old weights the risk term dominated and pushed
-plans toward expensive, slow agents.
+The reporting seeds were run several times, each time because of a bug or a measurement fix, never to
+improve a number:
 
-One bug was fixed after the first reporting run, which logged 3 failed re-solves out of 1,204 on seeds
-0-19. A task backing off after a 429 was pinned to its agent while that slot had already gone to another
-task, which made the model infeasible. Commit `6990488` fixes it and adds a regression test. The numbers
-above are from the rerun after that fix, and nothing was tuned between the two runs.
+1. A task backing off after a 429 was pinned to its agent while its slot had gone to another task, so 3
+   of 1,204 re-solves were infeasible (`6990488`).
+2. Model speeds changed from hand-set to measured, and the measurement was redone after a second fix
+   turned thinking off for workflow steps (below).
+3. A review of the method against the code found four bugs, all fixed before the final run (`0491e2e`):
+   - spawned tasks could stall after a failed re-solve
+   - backoff jitter could exceed its 60 s cap
+   - the 429 counter did not reset after other failures
+   - HEFT did not reserve the cost of running work, which the CP-SAT planner does
+
+The ablations and the budget-relaxation analysis were added before the final run.
 
 ### Reproduce
 
 ```bash
 uv sync
-uv run neuro-orch benchmark --seed 0      # about 80 s on a laptop
+uv run neuro-orch benchmark --seed 0      # about 4 minutes on a laptop, including the ablations
 cmp results/benchmark-0.json <(git show HEAD:results/benchmark-0.json)
 ```
 
@@ -159,15 +222,17 @@ uv run neuro-orch run --template research_report             # plan + execute ag
 uv run neuro-orch run --random-seed 3 --fleet benchmark --seed 7 --log results/runs/demo.jsonl
 uv run neuro-orch replay results/runs/demo.jsonl              # live dashboard from the event log
 uv run neuro-orch benchmark --seed 1000 --n 5 --out results/runs   # quick check on tuning seeds
+uv run neuro-orch report results/benchmark-0.json             # the README tables from the JSON
 uv run python examples/quickstart.py                          # the Python API in 40 lines
 ```
 
 Running against real models with `--runner litellm` needs the key of every provider in the fleet. The
 default fleet needs both `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and its `ollama/llama3` agent needs a
 local Ollama server. `--fleet cloud` drops the local agent for machines without Ollama or a GPU.
-The CLI checks the keys before making any call. `--planner llm --goal "..."` asks a model to break a goal
-down into a DAG. The result is checked against the schema, cycles and known skills, with one retry on
-failure.
+The CLI checks the keys before making any call. `--goal "..."` sets what the workflow is for; every
+template has a default. `--planner llm --goal "..."` asks a model to break the goal down into a DAG. The
+result is checked against the schema, cycles, known skills and size, with one retry on failure.
+`neuro-orch calibrate` measures each model's speed (below) for a few cents.
 
 ## How it works
 
@@ -209,9 +274,35 @@ shadow copy of each provider's rate window. It re-solves when one of these happe
 - an attempt fails
 - a research task spawns fact-check subtasks
 
-Running tasks stay pinned and the previous plan is the warm-start hint. On a 429, a task backs off
-exponentially with deterministic jitter and keeps its attempt number, so its random draw stays paired
-across strategies. After 12 back-offs in a row, the next 429 counts as a failed attempt.
+Running tasks stay pinned and the previous plan is the warm-start hint. A task the current plan does
+not cover, for example a subtask spawned after a failed re-solve, goes to the cheapest eligible agent
+that fits. On a 429, a task backs off for `min(60, 2·2^j·(1 + 0.25u))` seconds after its j-th
+consecutive 429 (j from 0, u a deterministic jitter) and keeps its attempt number, so its random draw
+stays paired across strategies. Any other outcome resets the count, and the 13th 429 in a row counts as
+a failed attempt.
+
+In real runs each task's prompt carries the workflow goal, the task, and the outputs of the tasks it
+depends on, so the steps form a real pipeline. Upstream text is clipped to 16,000 characters per prompt.
+
+### Model speeds are measured
+
+`neuro-orch calibrate` sends short real requests to each model at three output lengths, two calls each
+after one discarded warm-up call, and fits `duration = latency + tokens / speed` by least squares. The
+result is [`presets/calibration.json`](src/neuro_orch/presets/calibration.json), which the fleet presets
+load at import:
+
+| model | latency (s) | tokens/s | fit RMSE (s) |
+|---|---|---|---|
+| claude-haiku-5-5 | 0.41 | 222 | 0.04 |
+| claude-opus-5-5 | 0.46 | 117 | 0.18 |
+| claude-sonnet-5-5 | 0.77 | 154 | 0.32 |
+| gpt-4o-mini | 0.31 | 67 | 0.10 |
+
+Probes run with the same settings as workflow steps. That matters on Claude 5.x models: with default
+thinking, a long prompt spent its whole token budget on hidden reasoning and returned nothing, even at
+low effort. Steps therefore run with thinking off where the model allows it (Haiku), `between_tools` on
+Sonnet, and low effort with 1,024 extra tokens on Opus, whose thinking cannot be turned off. The local
+Llama agent keeps assumed speeds; it is not part of the cloud fleet.
 
 ### The mock environment
 
@@ -226,6 +317,18 @@ scored against:
 - a research task spawns 2 fact-check children with probability 0.3
 
 Draws are keyed on `(seed, task, attempt)`, never on the agent or the strategy.
+
+## A live run
+
+[`examples/live_run/`](examples/live_run) holds one run of the `research_report` template against the
+real APIs on `--fleet cloud`: 11 tasks, all successful, no 429s, 58 s, about $0.03 at list prices. The
+final step's output is [`report.md`](examples/live_run/report.md), a 1,255-word report on solid-state
+EV batteries built from the research, summaries and fact-check steps before it. No step was truncated
+and none used hidden reasoning tokens.
+
+The run also shows where the planner's inputs are rough. Models wrote 1.5 to 2 times the output the
+template estimates, so most tasks ran longer than planned and the planner re-solved 9 times. The token
+estimates in the templates are hand-set, and closing that gap is a modelling problem, not a solver one.
 
 ## Project layout
 
@@ -242,29 +345,27 @@ src/neuro_orch/
 tests/
 ├── unit/          one folder per package
 └── integration/   end-to-end and cross-process reproducibility
-examples/          runnable API example
+examples/          API quickstart, a recorded LLM-planner run, a recorded live run
 results/           published benchmark JSON and the demo recording
 ```
 
-Development: `uv run pytest` (166 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
+Development: `uv run pytest` (202 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
 
 ## Limitations
 
 - The benchmark runs against a simulator, not real APIs. The simulator follows the model's rules (request-
   time metering, concurrency, per-attempt failures), and that helps a planner which models those same
   rules. The noise is real, though: realized tokens drift from the plan, so CP-SAT still takes 429s.
-- The fleet numbers and prices are illustrative, as of 2026-11, and editable in
+- Prices and rate limits are illustrative, as of 2026-11, and editable in
   [`presets/fleets.py`](src/neuro_orch/presets/fleets.py).
 - The budget only covers the tasks known at the start. Spawned fact-check tasks cost extra, which is one
   reason every strategy overruns the budget on some runs.
 - `--planner llm` has run live once, recorded in [`examples/llm_plan_example/`](examples/llm_plan_example)
-  with the goal, the validated 13-task DAG and the event log of its mock execution. Live execution
-  (`--runner litellm`) has also run once: [`examples/live_run/run.jsonl`](examples/live_run/run.jsonl)
-  holds the `research_report` template on `--fleet cloud`, with 11 tasks, 100% success, no 429s, 18.8 s
-  and about $0.003. That run exposed two gaps. The default prompt sends only the task name and skills,
-  not the parents' outputs, so real input was about 30 tokens against estimates of 400 to 3,000, and the
-  tasks are not yet a real pipeline. The fleet's speed estimates are also conservative: calls took 1 to
-  3 s where 3 to 14 s were planned, so every completion triggered a re-solve, each taking 2 to 16 ms.
+  with the goal, the validated 13-task DAG and the event log of its mock execution. Live execution has
+  one recorded run ([above](#a-live-run)); real-API behaviour beyond that is covered by mocked tests.
+- Rolling re-planning loses to solving once when the budget binds ([ablations](#ablations-what-re-planning-buys)).
+  A fix is not part of this release: it would need to be designed on the tuning seeds and confirmed on a
+  fresh seed block.
 - CI passes on Ubuntu and Windows with Python 3.13 and 3.14, including the cross-process
   reproducibility test. The published `benchmark-0.json` itself was produced and byte-checked on
   Windows only; whether Linux reproduces the same bytes has not been compared.

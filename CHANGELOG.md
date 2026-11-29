@@ -3,7 +3,28 @@
 All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.1.0] - 2026-11-29
+
+### Added
+- Real runs pass each task's parents' outputs and the workflow goal into its prompt, so steps form a
+  pipeline. Outputs, truncation and hidden reasoning tokens are recorded in the event log.
+- `neuro-orch calibrate`: measures each model's latency and tokens/sec (least-squares fit, warm-up call,
+  repeated probes, RMSE). Fleets load the packaged `calibration.json`.
+- Ablations `ortools-static` (solve once) and `ortools-rolling-risk0`, reported apart from the main
+  comparison.
+- Per-DAG win/loss/tie counts, the DAG-cluster bootstrap and solver-overhead statistics.
+- A budget-relaxation analysis (`analysis.budget_panic`) in the results file.
+- `--fleet cloud`, workflow goals, and descriptive template task names.
+
+### Fixed
+- Spawned tasks could stall after a failed re-solve (shared fallback dispatch).
+- Backoff jitter could exceed the 60 s cap.
+- The consecutive-429 counter did not reset after other failures.
+- HEFT did not reserve the cost of running work.
+- Workflow steps ran with default model thinking, which could spend the whole output budget on hidden
+  reasoning. Thinking is now off where the model allows it, with low effort and headroom elsewhere.
+
+### Earlier in this release
 
 ### Added
 - CP-SAT scheduler with one optional interval per feasible (task, agent) pair. It handles precedence,
