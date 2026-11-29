@@ -38,6 +38,8 @@ class RunMetrics:
     solver_det_time: float
     # Tasks started before any CP-SAT plan covered them (None for strategies that never plan).
     n_unplanned: int | None = None
+    # Re-solves whose budget had to be relaxed (spend already past what the plan could meet).
+    n_budget_relaxations: int = 0
 
 
 def _n_spawned(event: Event) -> int:
@@ -79,6 +81,11 @@ def metrics_from_events(events: Sequence[Event], budget_usd: float | None) -> Ru
         solver_ms=tuple(e.solve_ms for e in resolves if e.solve_ms is not None),
         solver_det_time=sum(float(e.data.get("det_time", 0.0)) for e in resolves),
         n_unplanned=len(unplanned) if resolves else None,
+        n_budget_relaxations=sum(
+            1
+            for e in events
+            if e.type is EventType.RELAXATION and "budget" in e.data.get("conflicts", [])
+        ),
     )
 
 

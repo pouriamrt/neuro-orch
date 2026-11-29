@@ -230,3 +230,13 @@ def test_n_unplanned_counts_starts_outside_any_plan() -> None:
         metrics_from_events([plan(1), ev(1.0, EventType.FINISH, task="x")], None).n_unplanned
         is None
     )
+
+
+def test_budget_relaxations_counted() -> None:
+    events = [
+        plan(1),
+        ev(1.0, EventType.RELAXATION, data={"conflicts": ["budget"], "slack": {"budget": 5}}),
+        ev(2.0, EventType.RELAXATION, data={"conflicts": ["deadline"], "slack": {"deadline": 3}}),
+        ev(3.0, EventType.FINISH, task="a"),
+    ]
+    assert metrics_from_events(events, None).n_budget_relaxations == 1
