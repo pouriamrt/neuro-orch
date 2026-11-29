@@ -109,3 +109,24 @@ def test_heft_picks_earliest_finish() -> None:
     heft = GreedyHEFT()
     heft.start(st)
     assert heft.choose(st) == [("a", "fast")]
+
+
+def test_heft_does_not_stall_when_budget_reserve_unmeetable() -> None:
+    # Regression: with nothing in flight, an unmeetable reserve made HEFT wait forever.
+    st = _state([mk_task("a"), mk_task("b")], [mk_agent("m", cin=0.01, cout=0.01)], budget=0.001)
+    heft = GreedyHEFT()
+    heft.start(st)
+    assert heft.choose(st) == [("a", "m")]
+
+
+def test_heft_waits_on_budget_while_work_in_flight() -> None:
+    st = _state(
+        [mk_task("a"), mk_task("b"), mk_task("c")],
+        [mk_agent("m", cin=0.01, cout=0.01)],
+        budget=0.001,
+    )
+    st.status["c"] = TaskStatus.RUNNING
+    st.running["c"] = RunningTask("c", "m", 0.0, 0, 5.0)
+    heft = GreedyHEFT()
+    heft.start(st)
+    assert heft.choose(st) == []

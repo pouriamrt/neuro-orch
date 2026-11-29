@@ -41,7 +41,9 @@ METRICS = (
     "n_429",
     "n_oom",
     "budget_overrun_usd",
+    "budget_violations",
     "success_rate",
+    "n_resolves",
 )
 
 
@@ -49,10 +51,11 @@ METRICS = (
 class RunMetrics:
     makespan: float
     cost_usd: float
-    cost_per_completed_usd: float
+    cost_per_completed_usd: float | None  # None when nothing completed: never a "cheap" win
     n_429: int
     n_oom: int
     budget_overrun_usd: float
+    budget_violations: int
     success_rate: float
     n_resolves: int
     solver_ms: tuple[float, ...]
@@ -73,15 +76,19 @@ def metrics_from_events(events: Sequence[Event], budget_usd: float | None) -> Ru
     finished = [e for e in events if e.type is EventType.FINISH]
     ends = [e.t for e in events if e.type in (EventType.FINISH, EventType.FAIL, EventType.OOM)]
     resolves = [e for e in events if e.type is EventType.RESOLVE]
-    cost = sum(e.cost_micro for e in events) / MICRO_PER_USD  # failed attempts are billed too
-    overrun = 0.0 if budget_usd is None else max(0.0, cost - budget_usd)
+    spent_micro = sum(e.cost_micro for e in events)  # failed attempts are billed too
+    cost = spent_micro / MICRO_PER_USD
+    # Integer micro-USD comparison, matching the engine's own budget accounting.
+    budget_micro = None if budget_usd is None else round(budget_usd * MICRO_PER_USD)
+    over_micro = 0 if budget_micro is None else max(0, spent_micro - budget_micro)
     return RunMetrics(
         makespan=max(ends, default=0.0),
         cost_usd=cost,
-        cost_per_completed_usd=cost / len(finished) if finished else 0.0,
+        cost_per_completed_usd=cost / len(finished) if finished else None,
         n_429=sum(1 for e in events if e.type is EventType.RATE_LIMITED),
         n_oom=sum(1 for e in events if e.type is EventType.OOM),
-        budget_overrun_usd=overrun,
+        budget_overrun_usd=over_micro / MICRO_PER_USD,
+        budget_violations=int(over_micro > 0),
         success_rate=len(finished) / total if total else 0.0,
         n_resolves=len(resolves),
         solver_ms=tuple(e.solve_ms for e in resolves if e.solve_ms is not None),
@@ -191,6 +198,8 @@ def write_results(result: BenchmarkResult, out_dir: Path) -> tuple[Path, Path]:
             del row["solver_ms"]  # wall-clock: timing file only
             rows.append(row)
         bench["strategies"][name] = rows
+        if name != REFERENCE:
+            bench.setdefault("paired_ci_vs_reference", {})[name] = _paired_cis(result, name)
         ms = sorted(x for m in runs for x in m.solver_ms)
         timing[name] = {
             "solver_ms_p50": _percentile(ms, 0.5),
@@ -198,9 +207,28 @@ def write_results(result: BenchmarkResult, out_dir: Path) -> tuple[Path, Path]:
         }
     bench_path = out_dir / f"benchmark-{seed}.json"
     timing_path = out_dir / f"timing-{seed}.json"
-    bench_path.write_text(json.dumps(_round(bench), sort_keys=True, indent=2) + "\n", "utf-8")
-    timing_path.write_text(json.dumps(_round(timing), sort_keys=True, indent=2) + "\n", "utf-8")
+    # write_bytes: no newline translation, so the file is byte-identical on Windows and Linux
+    bench_path.write_bytes((json.dumps(_round(bench), sort_keys=True, indent=2) + "\n").encode())
+    timing_path.write_bytes((json.dumps(_round(timing), sort_keys=True, indent=2) + "\n").encode())
     return bench_path, timing_path
+
+
+def _paired(result: BenchmarkResult, name: str, metric: str) -> list[float]:
+    """Per-run (strategy - reference) differences, skipping pairs where either side is None."""
+    ref = result.runs.get(REFERENCE, [])
+    runs = result.runs[name]
+    if len(ref) != len(runs):
+        return []
+    pairs = ((getattr(m, metric), getattr(r, metric)) for m, r in zip(runs, ref, strict=True))
+    return [float(a) - float(b) for a, b in pairs if a is not None and b is not None]
+
+
+def _paired_cis(result: BenchmarkResult, name: str) -> dict[str, list[float] | None]:
+    out: dict[str, list[float] | None] = {}
+    for metric in METRICS:
+        diffs = _paired(result, name, metric)
+        out[metric] = list(paired_bootstrap_ci(diffs)) if diffs else None
+    return out
 
 
 def render_table(result: BenchmarkResult) -> Table:
@@ -213,11 +241,14 @@ def render_table(result: BenchmarkResult) -> Table:
     for name, runs in sorted(result.runs.items()):
         cells = [name]
         for metric in METRICS:
-            vals = [float(getattr(m, metric)) for m in runs]
+            vals = [float(v) for m in runs if (v := getattr(m, metric)) is not None]
+            if not vals:
+                cells.append("n/a")
+                continue
             std = statistics.stdev(vals) if len(vals) > 1 else 0.0
             text = f"{statistics.fmean(vals):.4g} ± {std:.3g}"
-            if ref is not None and name != REFERENCE and len(ref) == len(runs):
-                diffs = [v - float(getattr(r, metric)) for v, r in zip(vals, ref, strict=True)]
+            diffs = _paired(result, name, metric) if ref is not None and name != REFERENCE else []
+            if diffs:
                 mean, lo, hi = paired_bootstrap_ci(diffs)
                 text += f"\nΔ {mean:.3g} [{lo:.3g}, {hi:.3g}]"
             cells.append(text)

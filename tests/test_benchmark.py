@@ -85,7 +85,7 @@ def test_budget_for_ignores_free_agents() -> None:
 
 
 def _result() -> BenchmarkResult:
-    m = RunMetrics(10.123456789, 1.5, 0.75, 2, 1, 0.0, 1.0, 3, (5.0, 9.0), 0.5)
+    m = RunMetrics(10.123456789, 1.5, 0.75, 2, 1, 0.0, 0, 1.0, 3, (5.0, 9.0), 0.5)
     return BenchmarkResult(
         cfg=BenchmarkConfig(base_seed=42),
         runs={"ortools-rolling": [m, m], "greedy-heft": [m, m]},
@@ -106,7 +106,7 @@ def test_write_results_excludes_timing(tmp_path: Path) -> None:
 
 def test_render_table_has_ci_vs_reference() -> None:
     table = render_table(_result())
-    assert len(table.rows) == 2 and len(table.columns) == 8
+    assert len(table.rows) == 2 and len(table.columns) == 1 + len(benchmark.METRICS)
 
 
 def test_run_benchmark_with_fake_engine(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,3 +133,24 @@ def test_run_benchmark_with_fake_engine(monkeypatch: pytest.MonkeyPatch) -> None
     )
     assert {k: len(v) for k, v in res.runs.items()} == {"a": 4, "b": 4}
     assert seeds[0] == seeds[1]  # strategies share the env seed within a (dag, r) pair
+
+
+def test_cost_per_completed_is_none_when_nothing_finished() -> None:
+    # Regression: 0.0 here made a run that failed everything look like the cheapest.
+    events = [plan(1), ev(1.0, EventType.FAIL, task="a", cost_micro=500)]
+    assert metrics_from_events(events, None).cost_per_completed_usd is None
+
+
+def test_budget_violation_counted_in_integer_micro() -> None:
+    events = [plan(1), ev(1.0, EventType.FINISH, task="a", cost_micro=300_001)]
+    assert metrics_from_events(events, 0.3).budget_violations == 1
+    assert metrics_from_events(events, 0.300001).budget_violations == 0
+
+
+def test_results_json_uses_lf_and_carries_cis(tmp_path: Path) -> None:
+    bench_path, _ = write_results(_result(), tmp_path)
+    raw = bench_path.read_bytes()
+    assert b"\r\n" not in raw
+    cis = json.loads(raw)["paired_ci_vs_reference"]["greedy-heft"]
+    assert cis["makespan"] == [0.0, 0.0, 0.0]
+    assert "ortools-rolling" not in json.loads(raw)["paired_ci_vs_reference"]

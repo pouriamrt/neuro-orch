@@ -47,9 +47,11 @@ class GreedyHEFT:
         win_tok: dict[str, int] = {}
         win_n: dict[str, int] = {}
         out: list[Dispatch] = []
+        budget_blocked: list[tuple[TaskNode, list[AgentProfile]]] = []
         for task in sorted(state.ready(), key=lambda t: (-self._rank[t.id], t.id)):
             others = sum(c for t, c in reserve.items() if t != task.id)
             fits: list[AgentProfile] = []
+            over_budget: list[AgentProfile] = []
             for a in eligible_agents(task, state.fleet):
                 if state.free_slots(a.id) - slots.get(a.id, 0) <= 0:
                     continue
@@ -61,9 +63,12 @@ class GreedyHEFT:
                 if len(win.recent(state.now)) + win_n.get(a.provider, 0) + 1 > win.rpm:
                     continue
                 if remaining is not None and a.est_cost_micro(task) > remaining - others:
+                    over_budget.append(a)
                     continue
                 fits.append(a)
             if not fits:
+                if over_budget:
+                    budget_blocked.append((task, over_budget))
                 continue
             best = min(fits, key=lambda a: (state.now + a.est_duration_s(task), a.id))
             slots[best.id] = slots.get(best.id, 0) + 1
@@ -73,7 +78,18 @@ class GreedyHEFT:
             if remaining is not None:
                 remaining -= best.est_cost_micro(task)
             out.append((task.id, best.id))
+        if not out and budget_blocked and not self._anything_in_flight(state):
+            # The reserve is a soft goal: realized costs and spawned tasks can make it unmeetable,
+            # and waiting would stall forever. Run the top task on its cheapest agent; the overrun
+            # is reported, not hidden.
+            task, agents = budget_blocked[0]
+            cheapest = min(agents, key=lambda a: (a.est_cost_micro(task), a.id))
+            out.append((task.id, cheapest.id))
         return out
+
+    @staticmethod
+    def _anything_in_flight(state: EngineState) -> bool:
+        return any(s is TaskStatus.RUNNING for s in state.status.values())
 
     def on_event(self, event: Event, state: EngineState) -> list[Event]:
         if event.type is EventType.SPAWN:
