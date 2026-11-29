@@ -388,7 +388,10 @@ def _solve_relaxed(req: ScheduleRequest, cfg: SolverConfig) -> Plan:
     b = _Builder(req, cfg)
     b.build()
     slack = b.add_budget_deadline(relax=True)
-    b.m.minimize(sum(slack.values()))
+    # Weigh each slack against its own scale so micro-USD and seconds are comparable.
+    ref_m, ref_c, _ = b._lower_bounds()
+    scale = {"budget": ref_c, "deadline": ref_m}
+    b.m.minimize(sum(max(1, OBJECTIVE_SCALE // scale[k]) * v for k, v in slack.items()))
     b.add_hints()
     s1 = b.solver()
     if s1.solve(b.m) not in _FOUND:
@@ -405,9 +408,9 @@ def _solve_relaxed(req: ScheduleRequest, cfg: SolverConfig) -> Plan:
     if s2.solve(b.m) not in _FOUND:
         raise SchedulerError("relaxed re-optimization found no plan")
     plan = b.extract(s2, "RELAXED")
-    report = InfeasibilityReport(
-        conflicts=tuple(sorted(k for k, v in found.items() if v > 0)),
-        slack_used={k: s2.value(v) for k, v in sorted(slack.items())},
+    used = {k: s2.value(v) for k, v in sorted(slack.items())}
+    report = InfeasibilityReport(  # conflicts and slack come from the same (returned) solve
+        conflicts=tuple(k for k, v in used.items() if v > 0), slack_used=used
     )
     return plan.model_copy(
         update={"relaxation": report, "solve_ms": (s1.wall_time + s2.wall_time) * 1000}

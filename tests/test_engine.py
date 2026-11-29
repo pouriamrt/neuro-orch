@@ -243,3 +243,62 @@ def test_real_clock_path() -> None:
         )
     )
     assert [e.task for e in _of(events, EventType.FINISH)] == ["a", "b"]
+
+
+def test_wake_on_window_expiry_of_other_provider_does_not_stall() -> None:
+    # Regression: the stall check considered agents a task cannot use, so a free unrelated
+    # provider made the engine declare "no progress" while the needed provider was blocked.
+    from neuro_orch.strategies.rolling import OrtoolsRolling
+
+    fleet = mk_fleet(
+        mk_agent("a", provider="p1"), mk_agent("b", provider="p2", skills=("y",)), tpm=300
+    )
+    wf = Workflow(id="w", tasks=(mk_task("A"), mk_task("B", deps=("A",))))
+    events = _run(wf, fleet=fleet, strategy=OrtoolsRolling())
+    assert [e.task for e in _of(events, EventType.FINISH)] == ["A", "B"]
+    starts = {e.task: e.t for e in _of(events, EventType.START)}
+    assert starts["B"] >= 60.0
+
+
+def test_fractional_start_window_does_not_stall() -> None:
+    def quick(t: TaskNode, a: AgentProfile, attempt: int, n: int) -> RunResult | None:
+        return RunResult(tokens_in=100, tokens_out=100, duration_s=0.01, status=RunStatus.OK)
+
+    from neuro_orch.strategies.rolling import OrtoolsRolling
+
+    wf = Workflow(
+        id="w", tasks=(mk_task("a"), mk_task("b", deps=("a",)), mk_task("c", deps=("b",)))
+    )
+    fleet = mk_fleet(mk_agent("A"), tpm=500)
+    events = _run(wf, fleet=fleet, runner=ScriptedRunner(quick), strategy=OrtoolsRolling())
+    assert len(_of(events, EventType.FINISH)) == 3
+
+
+def test_same_instant_completions_handled_before_dispatch() -> None:
+    seen: list[tuple[float, int]] = []
+
+    class Spy(FirstFit):
+        def choose(self, state: EngineState) -> list[Dispatch]:
+            seen.append((state.now, len(state.running)))
+            return super().choose(state)
+
+    wf = Workflow(id="w", tasks=(mk_task("a"), mk_task("b"), mk_task("c", deps=("a", "b"))))
+    _run(wf, strategy=Spy())
+    # a and b finish at the same instant: the next choose() must already see both done.
+    after = [(t, n) for t, n in seen if t > 0]
+    assert after[0][1] == 0
+
+
+def test_real_mode_runner_exception_becomes_failure() -> None:
+    class Boom(BaseAgentRunner):
+        async def run(
+            self, task: TaskNode, agent: AgentProfile, attempt: int, now: float
+        ) -> RunResult:
+            raise RuntimeError("provider exploded")
+
+    wf = Workflow(id="w", tasks=(mk_task("a"),))
+    events = asyncio.run(
+        run_workflow(wf, mk_fleet(mk_agent("A")), FirstFit(), Boom(), RealClock(), seed=0)
+    )
+    fails = _of(events, EventType.FAIL)
+    assert len(fails) == 3 and "provider exploded" in fails[0].data["error"]

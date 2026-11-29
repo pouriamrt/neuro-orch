@@ -89,3 +89,13 @@ def test_slots_and_budget() -> None:
     s.spent_micro = 250_000
     assert s.remaining_budget_micro() == 750_000
     assert set(s.shadow) == {"p"}
+
+
+@pytest.mark.parametrize("s", [0.01, 0.1, 0.3, 1.7, 123.456])
+def test_window_entry_expires_exactly_at_next_admit_time(s: float) -> None:
+    # Regression: (s + 60) - 60 < s in floats made an entry outlive its own expiry time.
+    w = RateWindow(tpm=100, rpm=100)
+    w.record(s, 100)
+    when = w.next_admit_time(s + 1, 100)
+    assert when == s + 60.0
+    assert w.admits(when, 100)

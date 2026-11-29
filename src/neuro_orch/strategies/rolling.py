@@ -4,12 +4,15 @@ reality drifts: a duration off by more than ``deviation``, a failure, or spawned
 from __future__ import annotations
 
 import copy
+import logging
 import math
 
-from neuro_orch.models import Assignment, Event, EventType, Plan, TaskStatus
+from neuro_orch.models import Assignment, Event, EventType, Plan, SchedulerError, TaskStatus
 from neuro_orch.scheduler import ScheduleRequest, SolverConfig, solve
 from neuro_orch.state import EngineState, RateWindow
 from neuro_orch.strategies.base import Dispatch
+
+log = logging.getLogger(__name__)
 
 _REPLAN_ON = {EventType.FAIL: "failure", EventType.OOM: "failure", EventType.SPAWN: "spawn"}
 
@@ -42,7 +45,9 @@ class OrtoolsRolling:
         for task in ready:
             agent = state.fleet.agent(planned[task.id].agent_id)
             # Copy-on-use so several dispatches in one call see each other's requests.
-            win = windows.setdefault(agent.provider, copy.deepcopy(state.shadow[agent.provider]))
+            if agent.provider not in windows:
+                windows[agent.provider] = copy.deepcopy(state.shadow[agent.provider])
+            win = windows[agent.provider]
             if slots[agent.id] > 0 and win.admits(state.now, task.est_tokens):
                 win.record(state.now, task.est_tokens)
                 slots[agent.id] -= 1
@@ -67,7 +72,15 @@ class OrtoolsRolling:
         req = self._request(state)
         if not req.tasks:
             return []
-        plan = solve(req, self.cfg)
+        try:
+            plan = solve(req, self.cfg)
+        except SchedulerError as exc:
+            if self.plan is None:
+                raise
+            # Keep dispatching from the last good plan rather than aborting the run.
+            log.warning("re-solve failed (%s); keeping previous plan", exc)
+            data = {"reason": reason, "status": "FAILED", "error": str(exc)}
+            return [Event(t=state.now, type=EventType.RESOLVE, data=data)]
         self.plan = plan
         events: list[Event] = []
         if plan.relaxation is not None:

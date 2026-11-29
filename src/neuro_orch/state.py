@@ -28,10 +28,19 @@ class RateWindow:
         self.window_s = window_s
         self._entries: deque[tuple[float, int]] = deque()
 
+    def _expired(self, start: float, at: float) -> bool:
+        # One expression everywhere: `at - window` can round below `start` and resurrect entries.
+        return start + self.window_s <= at
+
     def _live(self, now: float) -> list[tuple[float, int]]:
-        while self._entries and self._entries[0][0] <= now - self.window_s:
+        while self._entries and self._expired(self._entries[0][0], now):
             self._entries.popleft()
         return [e for e in self._entries if e[0] <= now]
+
+    def next_expiry(self, now: float) -> float:
+        """When the oldest live entry leaves the window (``inf`` if the window is empty)."""
+        live = self._live(now)
+        return live[0][0] + self.window_s if live else math.inf
 
     def admits(self, now: float, tokens: int) -> bool:
         live = self._live(now)
@@ -48,7 +57,7 @@ class RateWindow:
         live = self._live(now)
         # Admission only changes when an entry expires, so test now and each expiry in order.
         for candidate in [now, *(s + self.window_s for s, _ in live)]:
-            alive = [k for s, k in live if s > candidate - self.window_s]
+            alive = [k for s, k in live if not self._expired(s, candidate)]
             if sum(alive) + tokens <= self.tpm and len(alive) + 1 <= self.rpm:
                 return candidate
         return math.inf  # unreachable: once every entry expires the request fits

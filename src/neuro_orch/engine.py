@@ -94,6 +94,7 @@ class _Engine:
         self.backoffs: dict[str, int] = {}  # consecutive 429s per task
         self.waiting: set[str] = set()  # tasks sleeping out a 429 backoff
         self.inflight: dict[asyncio.Task[RunResult], _Attempt] = {}
+        self.errors: dict[str, str] = {}  # runner exceptions, attached to the next fail event
 
     def emit(self, ev: Event) -> None:
         self.events.append(ev)
@@ -108,13 +109,17 @@ class _Engine:
             self.ev(EventType.PLAN, data={"n_tasks": len(wf.tasks), "strategy": self.strategy.name})
         )
         self.events.extend(self.strategy.start(self.state))
-        while not self.done():
-            dispatched = await self.dispatch()
-            if self.done():
-                break
-            if not dispatched and not self.heap and not self.inflight:
-                self.schedule_wake()
-            await self.advance()
+        try:
+            while not self.done():
+                dispatched = await self.dispatch()
+                if self.done():
+                    break
+                if not dispatched and not self.heap and not self.inflight:
+                    self.schedule_wake()
+                await self.advance()
+        finally:
+            for fut in self.inflight:
+                fut.cancel()
         return self.events
 
     def done(self) -> bool:
@@ -145,8 +150,19 @@ class _Engine:
             result = await self.runner.run(task, agent, attempt, now)
             self.push(now + result.duration_s, "complete", run, result)
         else:
-            coro = self.runner.run(task, agent, attempt, now)
-            self.inflight[asyncio.create_task(coro)] = run
+            self.inflight[asyncio.create_task(self.guarded(run))] = run
+
+    async def guarded(self, run: _Attempt) -> RunResult:
+        """Real backends can raise (network, SDK bugs); treat that as a failed attempt."""
+        t0 = self.clock.now()
+        try:
+            return await self.runner.run(run.task, run.agent, run.attempt, run.start)
+        except Exception as exc:  # any backend error counts as one failed attempt
+            self.errors[run.task.id] = f"{type(exc).__name__}: {exc}"
+            duration = self.clock.now() - t0
+            return RunResult(
+                tokens_in=0, tokens_out=0, duration_s=duration, status=RunStatus.FAILED
+            )
 
     def push(
         self, t: float, kind: _Kind, run: _Attempt | None = None, result: RunResult | None = None
@@ -154,17 +170,14 @@ class _Engine:
         heapq.heappush(self.heap, _Timed(t, next(self.seq), kind, run, result))
 
     def schedule_wake(self) -> None:
-        """Nothing is running or due: wake when a shadow window next admits a ready task."""
+        """Nothing is running or due and the strategy waits: wake at the next window expiry.
+
+        Only an expiry can change what a window admits, so if no window holds a live entry the
+        strategy is waiting on something that will never change.
+        """
         s = self.state
-        when = min(
-            (
-                s.shadow[a.provider].next_admit_time(s.now, t.est_tokens)
-                for t in s.ready()
-                for a in s.fleet.agents
-            ),
-            default=math.inf,
-        )
-        if when <= s.now or math.isinf(when):
+        when = min((w.next_expiry(s.now) for w in s.shadow.values()), default=math.inf)
+        if math.isinf(when):
             raise NeuroOrchError(
                 f"strategy {self.strategy.name!r} made no progress at t={s.now:.1f} "
                 f"with {len(s.ready())} ready task(s)"
@@ -178,6 +191,9 @@ class _Engine:
             self.clock.advance_to(item.t)
             self.state.now = item.t
             self.handle(item)
+            # Drain same-instant events so the next choose() sees every simultaneous completion.
+            while self.heap and self.heap[0].t == item.t:
+                self.handle(heapq.heappop(self.heap))
             return
         await self.advance_real()
 
@@ -255,14 +271,18 @@ class _Engine:
         s, tid = self.state, run.task.id
         kind = EventType.OOM if result.status is RunStatus.CONTEXT_OVERFLOW else EventType.FAIL
         s.attempts[tid] += 1
+        error = self.errors.pop(tid, None)
+        extra = {"error": error} if error else {}
         if s.attempts[tid] < self.max_attempts:
             s.status[tid] = TaskStatus.PENDING
-            self.emit(self.ev(kind, **common, data={"attempt": run.attempt, "final": False}))
+            self.emit(
+                self.ev(kind, **common, data={"attempt": run.attempt, "final": False, **extra})
+            )
             self.emit(self.ev(EventType.RETRY, task=tid, data={"attempt": s.attempts[tid]}))
             return
         s.status[tid] = TaskStatus.FAILED
         skipped = self.skip_descendants(tid)
-        data = {"attempt": run.attempt, "final": True, "skipped": skipped}
+        data = {"attempt": run.attempt, "final": True, "skipped": skipped, **extra}
         self.emit(self.ev(kind, **common, data=data))
 
     def skip_descendants(self, task_id: str) -> list[str]:
