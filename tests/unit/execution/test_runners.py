@@ -224,5 +224,46 @@ async def test_low_reasoning_effort_and_truncation_flag(monkeypatch: pytest.Monk
     monkeypatch.setattr(litellm, "acompletion", fake)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     res = await LiteLLMRunner().run(mk_task("t"), mk_agent("a", provider="anthropic"), 0, 0.0)
-    assert sent["reasoning_effort"] == "low" and sent["drop_params"] is True
+    assert sent["reasoning_effort"] == "low" and sent["drop_params"] is True  # mock/a: default path
     assert res.truncated is True
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("claude-haiku-5-5", {"thinking": {"type": "disabled"}}),
+        ("claude-sonnet-5-5", {"thinking": {"type": "between_tools"}}),
+        ("claude-opus-5-5", {"reasoning_effort": "low"}),
+        ("gpt-4o-mini", {"reasoning_effort": "low"}),  # dropped by litellm for non-reasoning models
+    ],
+)
+def test_thinking_settings_per_model(model: str, expected: dict[str, object]) -> None:
+    from neuro_orch.execution.runners.litellm_runner import thinking_params
+
+    assert thinking_params(model) == expected
+
+
+async def test_reasoning_tokens_recorded_and_opus_gets_headroom(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: dict[str, object] = {}
+
+    class _Details:
+        reasoning_tokens = 40
+
+    class _U:
+        prompt_tokens, completion_tokens, completion_tokens_details = 5, 90, _Details()
+
+    class _R(_RespWithText):
+        usage = _U()
+
+    async def fake(**kw: object) -> _R:
+        sent.update(kw)
+        return _R()
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    opus = mk_agent("o", provider="anthropic").model_copy(update={"model": "claude-opus-5-5"})
+    res = await LiteLLMRunner().run(mk_task("t", est_out=500), opus, 0, 0.0)
+    assert res.reasoning_tokens == 40
+    assert sent["max_tokens"] == 2 * 500 + 1024  # thinking cannot be disabled on Opus 5.5

@@ -25,9 +25,22 @@ _KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 WORDS_PER_TOKEN = 0.75  # rough English average
 MAX_CONTEXT_CHARS = 16_000  # upstream text budget per prompt, split across parents
 MIN_PARENT_CHARS = 1_000
-# Workflow steps need answers, not long hidden reasoning: on 5.x models default thinking used
-# about 45% of the output budget and left some answers empty at max_tokens.
+# Workflow steps need answers, not long hidden reasoning. Measured on claude-haiku-5-5: default
+# thinking used ~45% of the output budget, and on long prompts even effort="low" spent the whole
+# max_tokens on reasoning and returned nothing. So thinking is turned off where the model allows.
 REASONING_EFFORT = "low"
+THINKING_HEADROOM = 1024  # extra max_tokens where thinking cannot be turned off
+
+
+def thinking_params(model: str) -> dict[str, object]:
+    """Least-thinking setting each model accepts (Claude 5.x rules; other providers ignore it)."""
+    if "haiku" in model:
+        return {"thinking": {"type": "disabled"}}
+    if "sonnet" in model:
+        return {"thinking": {"type": "between_tools"}}  # "disabled" is rejected on Sonnet 5.5
+    return {"reasoning_effort": REASONING_EFFORT}  # Opus 5.5 cannot disable thinking
+
+
 MIN_MAX_TOKENS = 256
 MAX_TOKENS_MARGIN = 2.0
 
@@ -96,10 +109,11 @@ class LiteLLMRunner(BaseAgentRunner):
                 model=agent.model,
                 messages=[{"role": "user", "content": self.prompt_builder(task, context or {})}],
                 # Headroom over the estimate: thinking counts toward max_tokens on some models.
-                max_tokens=max(MIN_MAX_TOKENS, math.ceil(task.est_out * MAX_TOKENS_MARGIN)),
+                max_tokens=max(MIN_MAX_TOKENS, math.ceil(task.est_out * MAX_TOKENS_MARGIN))
+                + (THINKING_HEADROOM if "opus" in agent.model else 0),
                 timeout=self.timeout_s,
-                reasoning_effort=REASONING_EFFORT,
-                drop_params=True,  # models without an effort setting simply ignore it
+                drop_params=True,  # models without these settings simply ignore them
+                **thinking_params(agent.model),
             )
         except litellm.exceptions.RateLimitError:
             return self._fail(RunStatus.RATE_LIMITED, t0)
@@ -109,6 +123,8 @@ class LiteLLMRunner(BaseAgentRunner):
             log.exception("litellm call failed for task %s on %s", task.id, agent.id)
             return self._fail(RunStatus.FAILED, t0)
         usage = resp.usage
+        details = getattr(usage, "completion_tokens_details", None)
+        reasoning = int(getattr(details, "reasoning_tokens", 0) or 0)
         choices = getattr(resp, "choices", None) or ()
         first = choices[0] if choices else None
         text = first.message.content if first is not None else None
@@ -120,6 +136,7 @@ class LiteLLMRunner(BaseAgentRunner):
             status=RunStatus.OK,
             output=text,
             truncated=truncated,
+            reasoning_tokens=reasoning,
         )
 
     @staticmethod

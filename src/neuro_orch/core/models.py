@@ -217,6 +217,7 @@ class RunResult(_Frozen):
     spawned: tuple[TaskNode, ...] = ()
     output: str | None = None  # generated text (real runners); None in simulation
     truncated: bool = False  # the backend stopped at max_tokens, so ``output`` is incomplete
+    reasoning_tokens: int = Field(default=0, ge=0)  # hidden thinking inside ``tokens_out``
 
 
 class Assignment(_Frozen):

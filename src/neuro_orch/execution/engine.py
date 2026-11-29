@@ -256,6 +256,8 @@ class _Engine:
             data["output"] = result.output  # only real runs produce text; simulated logs unchanged
         if result.truncated:
             data["truncated"] = True
+        if result.reasoning_tokens:
+            data["reasoning_tokens"] = result.reasoning_tokens
         self.emit(self.ev(EventType.FINISH, **common, data=data))
         if result.spawned:
             s.workflow = s.workflow.with_spawned(tid, result.spawned)
