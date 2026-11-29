@@ -1,9 +1,12 @@
 """MockEnvironment determinism and limits."""
 
+import litellm
+import litellm.exceptions
+import pytest
 from factories import mk_agent, mk_fleet, mk_task
 
-from neuro_orch.models import AgentProfile, RunStatus
-from neuro_orch.runners import MockEnvironment, MockStochasticRunner
+from neuro_orch.models import AgentProfile, NeuroOrchError, RunStatus
+from neuro_orch.runners import LiteLLMRunner, MockEnvironment, MockStochasticRunner
 
 
 def _env(*agents: AgentProfile, seed: int = 1, **kw: float) -> MockEnvironment:
@@ -65,3 +68,60 @@ async def test_runner_delegates() -> None:
     a, t = mk_agent("a"), mk_task("t")
     env = _env(a)
     assert await MockStochasticRunner(_env(a)).run(t, a, 0, 0.0) == env.request(t, a, 0, 0.0)
+
+
+class _Usage:
+    prompt_tokens = 11
+    completion_tokens = 7
+
+
+class _Resp:
+    usage = _Usage()
+
+
+async def test_maps_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: dict[str, object] = {}
+
+    async def fake(**kw: object) -> _Resp:
+        calls.update(kw)
+        return _Resp()
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    a, t = mk_agent("a", provider="anthropic"), mk_task("t", est_out=50)
+    r = await LiteLLMRunner().run(t, a, 0, 0.0)
+    assert (r.status, r.tokens_in, r.tokens_out) == (RunStatus.OK, 11, 7)
+    assert calls["model"] == "mock/a" and calls["max_tokens"] == 50
+
+
+async def test_maps_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake(**kw: object) -> _Resp:
+        raise litellm.exceptions.RateLimitError("slow down", "anthropic", "m")
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    r = await LiteLLMRunner().run(mk_task("t"), mk_agent("a", provider="anthropic"), 0, 0.0)
+    assert r.status is RunStatus.RATE_LIMITED
+
+
+async def test_maps_context_and_other_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    errs: list[Exception] = [
+        litellm.exceptions.ContextWindowExceededError("big", "m", "anthropic"),
+        litellm.exceptions.APIError(500, "boom", "anthropic", "m"),
+    ]
+
+    async def fake(**kw: object) -> _Resp:
+        raise errs.pop(0)
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    run = LiteLLMRunner().run
+    a, t = mk_agent("a", provider="anthropic"), mk_task("t")
+    assert (await run(t, a, 0, 0.0)).status is RunStatus.CONTEXT_OVERFLOW
+    assert (await run(t, a, 0, 0.0)).status is RunStatus.FAILED
+
+
+async def test_missing_key_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(NeuroOrchError, match="OPENAI_API_KEY"):
+        await LiteLLMRunner().run(mk_task("t"), mk_agent("a", provider="openai"), 0, 0.0)
