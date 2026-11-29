@@ -273,9 +273,9 @@ class _Engine:
             failed = RunResult(tokens_in=0, tokens_out=0, duration_s=0.0, status=RunStatus.FAILED)
             self.fail(run, failed, {**common, "tokens_in": 0, "tokens_out": 0, "cost_micro": 0})
             return
-        delay = min(BACKOFF_CAP_S, BACKOFF_BASE_S * 2**k) * (
-            1 + BACKOFF_JITTER * _jitter(self.seed, tid, k)
-        )
+        # Cap after jitter, so the cap really bounds the wait.
+        jitter = 1 + BACKOFF_JITTER * _jitter(self.seed, tid, k)
+        delay = min(BACKOFF_CAP_S, BACKOFF_BASE_S * 2**k * jitter)
         # Attempt number is unchanged; the same agent is retried after the backoff.
         self.state.status[tid] = TaskStatus.RUNNING
         self.waiting.add(tid)
@@ -284,6 +284,7 @@ class _Engine:
 
     def fail(self, run: _Attempt, result: RunResult, common: dict[str, object]) -> None:
         s, tid = self.state, run.task.id
+        self.backoffs.pop(tid, None)  # a non-429 outcome ends the run of consecutive 429s
         kind = EventType.OOM if result.status is RunStatus.CONTEXT_OVERFLOW else EventType.FAIL
         s.attempts[tid] += 1
         error = self.errors.pop(tid, None)

@@ -2,6 +2,7 @@
 
 import asyncio
 
+import pytest
 from factories import mk_agent, mk_fleet, mk_task
 from fakes import ScriptedRunner
 
@@ -155,3 +156,32 @@ def test_static_solves_once_and_greedily_dispatches_spawned_tasks() -> None:
     )
     assert len(_of(events, EventType.RESOLVE)) == 1
     assert {e.task for e in _of(events, EventType.FINISH)} == {"r", "c", "r.fc0", "r.fc1"}
+
+
+def test_unplanned_tasks_still_dispatch_after_failed_resolve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regression: after a failed re-solve, spawned tasks missing from the old plan never ran.
+    import neuro_orch.strategies.rolling as rolling_mod
+    from neuro_orch.core.models import SchedulerError
+
+    real_solve = rolling_mod.solve
+    calls = {"n": 0}
+
+    def flaky_solve(*args: object, **kwargs: object) -> object:
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise SchedulerError("forced")
+        return real_solve(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(rolling_mod, "solve", flaky_solve)
+
+    def spawn(t: TaskNode, a: AgentProfile, attempt: int, n: int) -> RunResult | None:
+        kids = tuple(mk_task(f"r.fc{k}") for k in range(2)) if t.id == "r" else ()
+        return RunResult(
+            tokens_in=1, tokens_out=1, duration_s=2.0, status=RunStatus.OK, spawned=kids
+        )
+
+    wf = Workflow(id="w", tasks=(mk_task("r"), mk_task("c", deps=("r",))))
+    events = _run(wf, _fleet(), ScriptedRunner(spawn))
+    assert {e.task for e in _of(events, EventType.FINISH)} == {"r", "r.fc0", "r.fc1", "c"}

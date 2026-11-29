@@ -130,3 +130,19 @@ def test_heft_waits_on_budget_while_work_in_flight() -> None:
     heft = GreedyHEFT()
     heft.start(st)
     assert heft.choose(st) == []
+
+
+def test_heft_reserves_running_work_like_rolling() -> None:
+    # Regression: HEFT ignored the cost of tasks already running; rolling reserves it.
+    agents = [
+        mk_agent("pricey", cin=0.1, cout=0.1, tps=500),
+        mk_agent("cheap", cin=0.001, cout=0.001),
+    ]
+    st = _state([mk_task("a"), mk_task("r")], agents, budget=0.03)  # 30_000 micro
+    st.status["r"] = TaskStatus.RUNNING
+    st.running["r"] = RunningTask("r", "pricey", 0.0, 0, 5.0)  # 20_000 micro still to be billed
+    heft = GreedyHEFT()
+    heft.start(st)
+    assert (
+        dict(heft.choose(st))["a"] == "cheap"
+    )  # 30_000 - 20_000 left: pricey (20_000) no longer fits

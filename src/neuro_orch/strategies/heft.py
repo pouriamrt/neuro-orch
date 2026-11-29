@@ -43,6 +43,12 @@ class GreedyHEFT:
             if s is TaskStatus.PENDING
         }
         remaining = state.remaining_budget_micro()
+        if remaining is not None:
+            # Running work is billed on completion; reserve its estimate now, as rolling does.
+            remaining -= sum(
+                state.fleet.agent(r.agent_id).est_cost_micro(wf.task(r.task_id))
+                for r in state.running.values()
+            )
         slots: dict[str, int] = {}
         win_tok: dict[str, int] = {}
         win_n: dict[str, int] = {}

@@ -288,3 +288,33 @@ def test_runs_without_output_log_no_output_field() -> None:
     # The mock environment produces no text; benchmark logs and JSON must stay byte-identical.
     events = _run(_chain())
     assert all("output" not in e.data for e in _of(events, EventType.FINISH))
+
+
+def test_backoff_never_exceeds_cap_even_with_jitter() -> None:
+    def always_429(t: TaskNode, a: AgentProfile, attempt: int, n: int) -> RunResult | None:
+        return RunResult(tokens_in=0, tokens_out=0, duration_s=0.5, status=RunStatus.RATE_LIMITED)
+
+    events = _run(Workflow(id="w", tasks=(mk_task("a"),)), runner=ScriptedRunner(always_429))
+    waits = [
+        e.data["backoff_s"] for e in _of(events, EventType.RATE_LIMITED) if "backoff_s" in e.data
+    ]
+    assert max(waits) <= 60.0
+    assert 2.0 <= waits[0] <= 2.5  # j = 0: first wait is 2 s plus at most 25% jitter
+
+
+def test_failure_resets_consecutive_429_counter() -> None:
+    def script(t: TaskNode, a: AgentProfile, attempt: int, n: int) -> RunResult | None:
+        statuses = [
+            RunStatus.RATE_LIMITED,
+            RunStatus.RATE_LIMITED,
+            RunStatus.FAILED,
+            RunStatus.RATE_LIMITED,
+        ]
+        if n < len(statuses):
+            return RunResult(tokens_in=0, tokens_out=0, duration_s=0.5, status=statuses[n])
+        return None
+
+    events = _run(Workflow(id="w", tasks=(mk_task("a"),)), runner=ScriptedRunner(script))
+    waits = [e.data["backoff_s"] for e in _of(events, EventType.RATE_LIMITED)]
+    assert waits[1] > 4.0  # second consecutive 429
+    assert waits[2] <= 2.5  # first 429 after the failure starts over at j = 0

@@ -9,7 +9,7 @@ import math
 
 from neuro_orch.core.models import Assignment, Event, EventType, Plan, SchedulerError, TaskStatus
 from neuro_orch.core.state import EngineState, RateWindow
-from neuro_orch.scheduling import ScheduleRequest, SolverConfig, solve
+from neuro_orch.scheduling import ScheduleRequest, SolverConfig, eligible_agents, solve
 from neuro_orch.strategies.base import Dispatch
 
 log = logging.getLogger(__name__)
@@ -32,26 +32,36 @@ class OrtoolsRolling:
         return self._resolve(state, "initial")
 
     def choose(self, state: EngineState) -> list[Dispatch]:
-        if self.plan is None:
-            return []
-        planned = self.plan.assignments
-        ready = sorted(
-            (t for t in state.ready() if t.id in planned),
-            key=lambda t: (planned[t.id].start, t.id),
-        )
+        planned = self.plan.assignments if self.plan is not None else {}
         slots = {a.id: state.free_slots(a.id) for a in state.fleet.agents}
         windows: dict[str, RateWindow] = {}
         out: list[Dispatch] = []
-        for task in ready:
-            agent = state.fleet.agent(planned[task.id].agent_id)
+
+        def admit(task_id: str, agent_id: str, tokens: int) -> bool:
+            agent = state.fleet.agent(agent_id)
             # Copy-on-use so several dispatches in one call see each other's requests.
             if agent.provider not in windows:
                 windows[agent.provider] = copy.deepcopy(state.shadow[agent.provider])
             win = windows[agent.provider]
-            if slots[agent.id] > 0 and win.admits(state.now, task.est_tokens):
-                win.record(state.now, task.est_tokens)
-                slots[agent.id] -= 1
-                out.append((task.id, agent.id))
+            if slots[agent_id] > 0 and win.admits(state.now, tokens):
+                win.record(state.now, tokens)
+                slots[agent_id] -= 1
+                out.append((task_id, agent_id))
+                return True
+            return False
+
+        ready = state.ready()
+        for task in sorted(
+            (t for t in ready if t.id in planned), key=lambda t: (planned[t.id].start, t.id)
+        ):
+            admit(task.id, planned[task.id].agent_id, task.est_tokens)
+        # Tasks no plan covers (spawned after a failed or skipped re-solve): cheapest that fits.
+        for task in (t for t in ready if t.id not in planned):
+            for agent in sorted(
+                eligible_agents(task, state.fleet), key=lambda a: (a.est_cost_micro(task), a.id)
+            ):
+                if admit(task.id, agent.id, task.est_tokens):
+                    break
         return out
 
     def on_event(self, event: Event, state: EngineState) -> list[Event]:
