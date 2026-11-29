@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from neuro_orch.execution.runners.base import BaseAgentRunner
 log = logging.getLogger(__name__)
 
 PROBE_LENGTHS = (64, 256, 768)  # output tokens requested per probe; spread them for a good fit
+PROBE_REPEATS = 2
 PROBE_TOPIC = "Explain how lithium-ion batteries store energy."
 Calibration = dict[str, dict[str, float]]  # model -> {"base_latency_s", "tokens_per_sec"}
 
@@ -46,21 +48,42 @@ def fit(samples: Sequence[Sample]) -> tuple[float, float]:
 
 
 async def probe(
-    runner: BaseAgentRunner, agent: AgentProfile, lengths: Sequence[int] = PROBE_LENGTHS
+    runner: BaseAgentRunner,
+    agent: AgentProfile,
+    lengths: Sequence[int] = PROBE_LENGTHS,
+    *,
+    repeats: int = PROBE_REPEATS,
+    warmup: bool = True,
 ) -> list[Sample]:
-    """One call per requested length; failed calls are logged and skipped."""
-    samples: list[Sample] = []
+    """``repeats`` calls per length; failed calls are logged and skipped.
+
+    The first call to a provider pays connection setup (DNS, TLS), which would inflate the fitted
+    latency, so a warm-up call is made and discarded.
+    """
     skill = sorted(agent.skills)[0]
-    for n in lengths:
-        task = TaskNode(
+
+    def task(n: int) -> TaskNode:
+        return TaskNode(
             id=f"probe-{n}", name=PROBE_TOPIC, skills=frozenset({skill}), est_in=50, est_out=n
         )
-        result = await runner.run(task, agent, 0, 0.0)
-        if result.status is RunStatus.OK and result.tokens_out > 0:
-            samples.append(Sample(result.tokens_out, result.duration_s))
-        else:
-            log.warning("probe %s/%d failed: %s", agent.model, n, result.status)
+
+    if warmup:
+        await runner.run(task(lengths[0]), agent, 0, 0.0)
+    samples: list[Sample] = []
+    for n in lengths:
+        for _ in range(repeats):
+            result = await runner.run(task(n), agent, 0, 0.0)
+            if result.status is RunStatus.OK and result.tokens_out > 0:
+                samples.append(Sample(result.tokens_out, result.duration_s))
+            else:
+                log.warning("probe %s/%d failed: %s", agent.model, n, result.status)
     return samples
+
+
+def rmse(samples: Sequence[Sample], latency: float, tps: float) -> float:
+    """Root-mean-square error (seconds) of the fitted line on ``samples``."""
+    errors = [(s.duration_s - (latency + s.tokens_out / tps)) ** 2 for s in samples]
+    return math.sqrt(sum(errors) / len(errors))
 
 
 def apply_calibration(
@@ -98,16 +121,24 @@ def load_calibration(path: Path | None = None) -> Calibration:
 
 
 def write_calibration(
-    path: Path, fitted: Mapping[str, tuple[float, float, int]], date: str
+    path: Path, fitted: Mapping[str, tuple[float, float, int, float]], date: str
 ) -> None:
-    """``fitted``: model -> (base_latency_s, tokens_per_sec, n_samples)."""
+    """``fitted``: model -> (base_latency_s, tokens_per_sec, n_samples, rmse_s)."""
     doc = {
         "measured": date,
-        "method": "least-squares fit of duration = latency + tokens_out / tokens_per_sec",
+        "method": (
+            "least-squares fit of duration = latency + tokens_out / tokens_per_sec; "
+            f"{PROBE_REPEATS} calls per probe length after 1 discarded warm-up call per model"
+        ),
         "probe_lengths": list(PROBE_LENGTHS),
         "models": {
-            m: {"base_latency_s": round(lat, 3), "tokens_per_sec": round(tps, 1), "n_samples": n}
-            for m, (lat, tps, n) in sorted(fitted.items())
+            m: {
+                "base_latency_s": round(lat, 3),
+                "tokens_per_sec": round(tps, 1),
+                "n_samples": n,
+                "rmse_s": round(err, 3),
+            }
+            for m, (lat, tps, n, err) in sorted(fitted.items())
         },
     }
     path.write_bytes((json.dumps(doc, indent=2, sort_keys=True) + "\n").encode())

@@ -35,7 +35,7 @@ from neuro_orch.execution.runners import (
 )
 from neuro_orch.interface.dashboard import load_events, replay, write_events
 from neuro_orch.planning import llm_plan, random_workflow, template
-from neuro_orch.presets.calibration import fit, probe, write_calibration
+from neuro_orch.presets.calibration import fit, probe, rmse, write_calibration
 from neuro_orch.presets.calibration import packaged_path as packaged_calibration_path
 from neuro_orch.presets.fleets import benchmark_fleet, cloud_fleet, default_fleet
 from neuro_orch.strategies import STRATEGIES
@@ -231,9 +231,9 @@ def calibrate(
     try:
         LiteLLMRunner.preflight(fleet)
         runner = LiteLLMRunner()
-        fitted: dict[str, tuple[float, float, int]] = {}
+        fitted: dict[str, tuple[float, float, int, float]] = {}
         table = Table(title="calibration")
-        for col in ("model", "assumed latency / tok/s", "measured latency / tok/s", "samples"):
+        for col in ("model", "assumed latency / tok/s", "measured latency / tok/s", "n", "RMSE"):
             table.add_column(col)
         for agent in sorted(
             {a.model: a for a in fleet.agents if a.provider != "local"}.values(),
@@ -244,12 +244,14 @@ def calibrate(
                 err.print(f"[yellow]skipped {agent.model}: every probe failed[/]")
                 continue
             latency, tps = fit(samples)
-            fitted[agent.model] = (latency, tps, len(samples))
+            err_s = rmse(samples, latency, tps)
+            fitted[agent.model] = (latency, tps, len(samples), err_s)
             table.add_row(
                 agent.model,
                 f"{agent.base_latency_s:.2f} s / {agent.tokens_per_sec:.0f}",
                 f"{latency:.2f} s / {tps:.0f}",
                 str(len(samples)),
+                f"{err_s:.2f} s",
             )
         if not fitted:
             raise NeuroOrchError("no model could be calibrated")

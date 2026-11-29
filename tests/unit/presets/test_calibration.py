@@ -14,6 +14,7 @@ from neuro_orch.presets.calibration import (
     fit,
     load_calibration,
     probe,
+    rmse,
 )
 
 
@@ -47,7 +48,9 @@ async def test_probe_runs_each_length_and_fits() -> None:
         )
 
     agent = mk_agent("m", skills=("writing",))
-    samples = await probe(ScriptedRunner(script), agent, lengths=(64, 256, 768))
+    samples = await probe(
+        ScriptedRunner(script), agent, lengths=(64, 256, 768), repeats=1, warmup=False
+    )
     assert [s.tokens_out for s in samples] == [64, 256, 768]
     latency, tps = fit(samples)
     assert latency == pytest.approx(0.5) and tps == pytest.approx(40.0)
@@ -59,7 +62,9 @@ async def test_probe_skips_failed_calls() -> None:
             return RunResult(tokens_in=0, tokens_out=0, duration_s=1.0, status=RunStatus.FAILED)
         return None
 
-    samples = await probe(ScriptedRunner(script), mk_agent("m"), lengths=(64, 256))
+    samples = await probe(
+        ScriptedRunner(script), mk_agent("m"), lengths=(64, 256), repeats=1, warmup=False
+    )
     assert [s.tokens_out for s in samples] == [64]
 
 
@@ -76,3 +81,16 @@ def test_load_calibration_roundtrip_and_missing_file(tmp_path: Path) -> None:
     path.write_text(json.dumps({"models": {"x": {"base_latency_s": 1, "tokens_per_sec": 9}}}))
     assert load_calibration(path) == {"x": {"base_latency_s": 1.0, "tokens_per_sec": 9.0}}
     assert load_calibration(tmp_path / "absent.json") == {}
+
+
+async def test_probe_discards_warmup_and_repeats_each_length() -> None:
+    runner = ScriptedRunner()
+    samples = await probe(runner, mk_agent("m"), lengths=(64, 256), repeats=2, warmup=True)
+    assert len(runner.calls) == 1 + 2 * 2  # warm-up is called but not sampled
+    assert [s.tokens_out for s in samples] == [64, 64, 256, 256]
+
+
+def test_rmse_is_zero_on_exact_fit() -> None:
+    samples = [Sample(n, 1.0 + n / 50.0) for n in (100, 300)]
+    assert rmse(samples, 1.0, 50.0) == pytest.approx(0.0)
+    assert rmse([Sample(100, 4.0)], 1.0, 50.0) == pytest.approx(1.0)
