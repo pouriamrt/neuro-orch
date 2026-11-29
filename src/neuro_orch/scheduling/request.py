@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Literal
 
 from neuro_orch.core.models import (
     Assignment,
@@ -25,6 +26,18 @@ class SolverConfig:
     num_workers: int = 1
     interleave_search: bool = False
     random_seed: int = 0
+    # Reference that normalizes the cost term. "lb": cost of the cheapest plan, which collapses to
+    # 1 micro-USD once only free work is left, so cost then outweighs makespan. "paid": at least the
+    # cheapest plan over paid agents. v0.1 results use "lb".
+    cost_ref: Literal["lb", "paid"] = "lb"
+    # When budget/deadline cannot be met. None: lexicographic (least slack first, then the
+    # objective). A number: one solve where each unit of slack costs that multiple of the cost
+    # (budget) or makespan (deadline) coefficient, so overspending is traded against time.
+    overspend_penalty: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.overspend_penalty is not None and self.overspend_penalty < 0:
+            raise ValueError("overspend_penalty must be >= 0")
 
 
 @dataclass(frozen=True)

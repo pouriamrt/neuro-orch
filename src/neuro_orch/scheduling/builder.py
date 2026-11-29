@@ -178,10 +178,14 @@ class _Builder:
             self.m.add(self.makespan <= deadline + slack.get("deadline", 0))
         return slack
 
+    def coefficients(self) -> tuple[int, int, int]:
+        """Integer objective coefficients for (makespan, cost, risk) per unit."""
+        refs = self._lower_bounds()
+        c_m, c_c, c_r = (_coef(w, ref) for w, ref in zip(self.cfg.weights, refs, strict=True))
+        return c_m, c_c, c_r
+
     def objective(self) -> cp_model.LinearExpr:
-        w_m, w_c, w_r = self.cfg.weights
-        ref_m, ref_c, ref_r = self._lower_bounds()
-        c_m, c_c, c_r = (_coef(w, ref) for w, ref in ((w_m, ref_m), (w_c, ref_c), (w_r, ref_r)))
+        c_m, c_c, c_r = self.coefficients()
         return c_m * (self.makespan - self.req.now) + c_c * self.cost_expr + c_r * self.risk_expr
 
     def _lower_bounds(self) -> tuple[int, int, int]:
@@ -195,6 +199,11 @@ class _Builder:
             earliest_end[t.id] = ready + min(p.duration for p in self.pairs[t.id])
         span = max(earliest_end.values(), default=self.req.now) - self.req.now
         cost = sum(min(p.cost for p in ps) for ps in self.pairs.values())
+        if self.cfg.cost_ref == "paid":
+            paid = sum(
+                min((p.cost for p in ps if p.cost > 0), default=0) for ps in self.pairs.values()
+            )
+            cost = max(cost, paid)
         risk = sum(min(p.risk for p in ps) for ps in self.pairs.values())
         return max(span, 1), max(cost, 1), max(risk, 1)
 

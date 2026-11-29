@@ -242,3 +242,72 @@ def test_feasible_budget_is_not_relaxed() -> None:
     p = solve(ScheduleRequest(tasks=(mk_task("a"),), fleet=_cheap_fleet(), budget_micro=300))
     assert p.status != "RELAXED"
     assert p.relaxation is None
+
+
+def _slow_cheap_fast_dear() -> Fleet:
+    # "slow": 100 s for 300 micro-USD; "fast": 1 s for 600 micro-USD.
+    return mk_fleet(
+        mk_agent("slow", lat=0.0, tps=1.0, cin=0.001, cout=0.002),
+        mk_agent("fast", lat=0.0, tps=100.0, cin=0.002, cout=0.004),
+    )
+
+
+def test_lexicographic_relaxation_overspends_least() -> None:
+    req = ScheduleRequest(tasks=(mk_task("a"),), fleet=_slow_cheap_fast_dear(), budget_micro=100)
+    p = solve(req)
+    assert p.assignments["a"].agent_id == "slow"
+    assert p.relaxation is not None and p.relaxation.slack_used["budget"] == 200
+
+
+def test_priced_relaxation_trades_overspend_for_time() -> None:
+    req = ScheduleRequest(tasks=(mk_task("a"),), fleet=_slow_cheap_fast_dear(), budget_micro=100)
+    p = solve(req, SolverConfig(overspend_penalty=0.0))
+    assert p.status == "RELAXED"
+    assert p.assignments["a"].agent_id == "fast"
+    # Slack is the true overspend of the chosen plan, not an arbitrary value above it.
+    assert p.relaxation is not None and p.relaxation.slack_used["budget"] == 500
+    assert p.relaxation.conflicts == ("budget",)
+
+
+def test_high_overspend_penalty_matches_lexicographic() -> None:
+    req = ScheduleRequest(tasks=(mk_task("a"),), fleet=_slow_cheap_fast_dear(), budget_micro=100)
+    p = solve(req, SolverConfig(overspend_penalty=1000.0))
+    assert p.assignments["a"].agent_id == "slow"
+    assert p.relaxation is not None and p.relaxation.slack_used["budget"] == 200
+
+
+def test_overspend_penalty_ignored_when_feasible() -> None:
+    req = ScheduleRequest(tasks=(mk_task("a"),), fleet=_slow_cheap_fast_dear(), budget_micro=600)
+    p = solve(req, SolverConfig(overspend_penalty=0.0))
+    assert p.relaxation is None
+
+
+def test_negative_overspend_penalty_rejected() -> None:
+    with pytest.raises(ValueError, match="overspend_penalty"):
+        SolverConfig(overspend_penalty=-1.0)
+
+
+def _free_slow_paid_fast() -> Fleet:
+    # "free": 100 s at no cost; "paid": 10 s for 300 micro-USD.
+    return mk_fleet(
+        mk_agent("free", lat=0.0, tps=1.0, cin=0.0, cout=0.0),
+        mk_agent("paid", lat=0.0, tps=10.0, cin=0.001, cout=0.002),
+    )
+
+
+def test_lb_cost_ref_collapses_when_free_agent_exists() -> None:
+    # v0.1 behaviour: cheapest plan costs 0, the reference floors at 1 micro-USD, cost dominates.
+    p = solve(ScheduleRequest(tasks=(mk_task("a"),), fleet=_free_slow_paid_fast()))
+    assert p.assignments["a"].agent_id == "free"
+
+
+def test_paid_cost_ref_keeps_cost_and_time_comparable() -> None:
+    req = ScheduleRequest(tasks=(mk_task("a"),), fleet=_free_slow_paid_fast())
+    p = solve(req, SolverConfig(cost_ref="paid"))
+    assert p.assignments["a"].agent_id == "paid"  # 10x faster for its own reference cost
+
+
+def test_paid_cost_ref_all_free_fleet() -> None:
+    fleet = mk_fleet(mk_agent("free", cin=0.0, cout=0.0))
+    p = solve(ScheduleRequest(tasks=(mk_task("a"),), fleet=fleet), SolverConfig(cost_ref="paid"))
+    assert p.assignments["a"].agent_id == "free" and p.cost_micro == 0

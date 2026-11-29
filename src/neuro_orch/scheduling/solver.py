@@ -53,11 +53,37 @@ def solve(req: ScheduleRequest, cfg: SolverConfig = SolverConfig()) -> Plan:
     has_soft = req.budget_micro is not None or req.deadline_s is not None
     if status == cp_model.INFEASIBLE and has_soft:
         log.info("schedule infeasible; relaxing budget/deadline")
+        if cfg.overspend_penalty is not None:
+            return _solve_priced(req, cfg, cfg.overspend_penalty)
         return _solve_relaxed(req, cfg)
     raise SchedulerError(f"no plan found: solver status {s.status_name(status)}")
 
 
 _FOUND = (cp_model.OPTIMAL, cp_model.FEASIBLE)
+
+
+def _solve_priced(req: ScheduleRequest, cfg: SolverConfig, penalty: float) -> Plan:
+    """One solve: slack is allowed but each unit costs ``penalty`` x the matching coefficient.
+
+    A floor of 1 per unit keeps slack at its least for the chosen plan even at ``penalty`` 0.
+    """
+    b = _Builder(req, cfg)
+    b.build()
+    slack = b.add_budget_deadline(relax=True)
+    c_m, c_c, _ = b.coefficients()
+    price = {"budget": c_c, "deadline": c_m}
+    charge = sum(max(1, round(penalty * price[k])) * v for k, v in slack.items())
+    b.m.minimize(b.objective() + charge)
+    b.add_hints()
+    s = b.solver()
+    if (st := s.solve(b.m)) not in _FOUND:
+        raise SchedulerError(f"priced relaxed solve found no plan: {s.status_name(st)}")
+    plan = b.extract(s, "RELAXED")
+    used = {k: s.value(v) for k, v in sorted(slack.items())}
+    report = InfeasibilityReport(
+        conflicts=tuple(k for k, v in used.items() if v > 0), slack_used=used
+    )
+    return plan.model_copy(update={"relaxation": report})
 
 
 def _solve_relaxed(req: ScheduleRequest, cfg: SolverConfig) -> Plan:

@@ -26,6 +26,10 @@ ABLATIONS: dict[str, Callable[[], Strategy]] = {
     "ortools-rolling-risk0": partial(
         OrtoolsRolling, SolverConfig(weights=(0.5, 0.5, 0.0)), name="ortools-rolling-risk0"
     ),
+    # v0.2 candidate: cost term normalized by at least the cheapest paid plan (pre-registered).
+    "ortools-rolling-paidref": partial(
+        OrtoolsRolling, SolverConfig(cost_ref="paid"), name="ortools-rolling-paidref"
+    ),
 }
 
 __all__ = [
