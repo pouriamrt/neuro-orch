@@ -1,14 +1,70 @@
+<div align="center">
+
 # neuro-orch
 
-A deterministic CP-SAT scheduler (Google OR-Tools) for multi-agent LLM workflows. You give it a DAG of
-tasks and a fleet of models with different skills, prices, context windows, speeds and reliabilities.
-It decides which model runs each task and when. It respects provider TPM/RPM limits, per-model
-concurrency and a dollar budget. LLM runs never go exactly to plan: token counts drift, calls fail and
-tasks spawn follow-up work. When that happens it re-solves the remaining work, warm-started from the last
-plan, while running tasks stay pinned.
+**Constraint-solver scheduling for multi-agent LLM workflows.**
 
-The split is neuro-symbolic. LLM agents do the work, and an optional LLM planner can turn a goal into
-a DAG. A constraint model decides who runs what, and when.
+Google OR-Tools CP-SAT decides which model runs each task and when. When LLMs behave like LLMs,
+it re-plans.
+
+[![CI](https://github.com/pouriamrt/neuro-orch/actions/workflows/ci.yml/badge.svg)](https://github.com/pouriamrt/neuro-orch/actions/workflows/ci.yml)
+[![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![OR-Tools CP-SAT](https://img.shields.io/badge/OR--Tools-CP--SAT-4285F4?logo=google&logoColor=white)](https://developers.google.com/optimization/cp/cp_solver)
+[![mypy strict](https://img.shields.io/badge/mypy-strict-2A6DB2)](pyproject.toml)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+<img src="assets/demo.svg" alt="Terminal replay of a run: per-agent timeline, DAG state, solver time per re-solve and running cost" width="900">
+
+</div>
+
+You give it a DAG of tasks and a fleet of models with different skills, prices, context windows, speeds
+and reliabilities. It picks an agent and a start time for every task. Each plan respects provider TPM/RPM
+limits, per-model concurrency and a dollar budget. LLM runs never go exactly to plan: token counts drift,
+calls fail and tasks spawn follow-up work. When that happens it re-solves the remaining work,
+warm-started from the last plan, while running tasks stay pinned.
+
+```mermaid
+flowchart LR
+    goal(["Goal or template"]) --> planner
+
+    subgraph neuro["Neuro: language models"]
+        planner["Planner<br/>templates · random DAGs · LLM"]
+        agents["Agent fleet<br/>Opus · Sonnet · Haiku · GPT · Llama"]
+    end
+
+    subgraph symbolic["Symbolic: constraint solver"]
+        solver["CP-SAT scheduler<br/>skills · context · concurrency<br/>TPM/RPM windows · budget"]
+    end
+
+    planner -- "task DAG" --> solver
+    solver -- "plan: who runs what, when" --> engine["Rolling-horizon engine<br/>async, virtual or real clock"]
+    engine -- "dispatch" --> agents
+    agents -- "tokens · latency · failures<br/>429s · spawned subtasks" --> engine
+    engine -. "drift > 25% · failure · spawn<br/>re-solve: running tasks pinned,<br/>warm-started from last plan" .-> solver
+    engine -- "event log" --> outputs["Dashboard replay<br/>Benchmark metrics"]
+
+    classDef neuroStyle fill:#e8f1ff,stroke:#3b6fd8,color:#0b2a66
+    classDef symStyle fill:#fff4e0,stroke:#d18a1f,color:#5a3600
+    classDef coreStyle fill:#eefaf0,stroke:#2f9e57,color:#0f4024
+    class planner,agents neuroStyle
+    class solver symStyle
+    class engine,outputs coreStyle
+```
+
+What makes it worth a look:
+
+- Against a capacity-aware HEFT baseline, it finishes **17% sooner** and costs **5.6% less**, with paired
+  95% CIs that exclude zero ([results](#results)).
+- Provider rate limits are encoded exactly. Each request gets a 60-second interval, and cumulative
+  constraints handle the sliding TPM/RPM window, so there are no time buckets.
+- The numbers are reproducible: `results/benchmark-0.json` is byte-identical on rerun, and a test checks
+  it across interpreter hash seeds.
+- The comparison is honest. Tuning and reporting seeds are disjoint, the baselines are not strawmen,
+  and the one metric a baseline wins is reported.
+
+**Contents:** [Results](#results) · [Install and use](#install-and-use) · [How it works](#how-it-works) ·
+[Project layout](#project-layout) · [Limitations](#limitations)
 
 ## Results
 
@@ -83,11 +139,13 @@ run. Every random draw is seeded from `blake2b`, never from `hash()`.
 
 ## Demo
 
-[`results/demo.cast`](results/demo.cast) is a replay of one benchmark-fleet run (DAG seed 3, environment seed 7) in the terminal
-dashboard. It shows the agent timeline, DAG state, solver time per re-solve and the running cost.
+The animation at the top is [`results/demo.cast`](results/demo.cast), rendered to SVG with
+[svg-term-cli](https://github.com/marionebl/svg-term-cli). It replays one benchmark-fleet run (DAG
+seed 3, environment seed 7) in the terminal dashboard, showing the agent timeline, DAG state, solver
+time per re-solve and the running cost.
 
 ```bash
-asciinema play results/demo.cast          # or turn it into a GIF: agg results/demo.cast demo.gif
+asciinema play results/demo.cast
 uv run neuro-orch replay results/runs/demo.jsonl --speed 30   # after `neuro-orch run` (below)
 ```
 
@@ -203,7 +261,7 @@ Development: `uv run pytest` (166 tests, 96% coverage), `uv run ruff check .`, `
   with the goal, the validated 13-task DAG and the event log of its mock execution. `--runner litellm`
   (live execution) is unit-tested with mocks but has not been run against live providers.
 - CI is configured for Linux and Windows but has not run yet; everything above was verified on one
-  Windows machine. The demo is an asciinema cast; there is no GIF.
+  Windows machine. The demo is an SVG rendering of the asciinema cast.
 
 ## License
 
