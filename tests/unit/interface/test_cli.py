@@ -92,3 +92,20 @@ def test_benchmark_small_writes_both_json(tmp_path: Path) -> None:
 def test_version() -> None:
     result = runner.invoke(cli.app, ["version"])
     assert result.exit_code == 0 and result.output.strip()
+
+
+def test_report_prints_markdown(tmp_path: Path) -> None:
+    args = [
+        "benchmark",
+        "--seed",
+        "1000",
+        "--n",
+        "1",
+        "--realizations",
+        "1",
+        "--out",
+        str(tmp_path),
+    ]
+    assert runner.invoke(cli.app, args).exit_code == 0
+    result = runner.invoke(cli.app, ["report", str(tmp_path / "benchmark-1000.json")])
+    assert result.exit_code == 0 and "| **ortools-rolling** |" in result.output

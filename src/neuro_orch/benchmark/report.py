@@ -112,3 +112,41 @@ def render_table(result: BenchmarkResult) -> Table:
             cells.append(text)
         table.add_row(*cells)
     return table
+
+
+_MD_METRICS = (
+    ("makespan", "makespan (s)", "{:.1f}"),
+    ("cost_usd", "cost ($)", "{:.4f}"),
+    ("n_429", "429s", "{:.2f}"),
+    ("n_oom", "OOMs", "{:.2f}"),
+    ("budget_violations", "budget violations", "{:.2f}"),
+    ("success_rate", "success rate", "{:.3f}"),
+)
+
+
+def markdown_summary(bench_json: dict[str, Any]) -> str:
+    """README tables built from ``benchmark-<seed>.json``, so numbers are never hand-typed."""
+    strategies = bench_json["strategies"]
+    order = [REFERENCE, *sorted(n for n in strategies if n != REFERENCE)]
+    head = "| strategy | " + " | ".join(label for _, label, _ in _MD_METRICS) + " |"
+    lines = [head, "|" + "---|" * (len(_MD_METRICS) + 1)]
+    for name in order:
+        rows = strategies[name]
+        cells = []
+        for key, _, fmt in _MD_METRICS:
+            vals = [r[key] for r in rows if r[key] is not None]
+            cells.append(fmt.format(statistics.fmean(vals)) if vals else "n/a")
+        label = f"**{name}**" if name == REFERENCE else name
+        lines.append(f"| {label} | " + " | ".join(cells) + " |")
+    lines += ["", f"Paired difference (baseline - {REFERENCE}), mean [95% CI]:", ""]
+    lines += [head.replace("strategy", "baseline"), lines[1]]
+    for name in order[1:]:
+        cis = bench_json["paired_ci_vs_reference"][name]
+        cells = [
+            "n/a"
+            if cis[k] is None
+            else f"{fmt.format(cis[k][0])} [{fmt.format(cis[k][1])}, {fmt.format(cis[k][2])}]"
+            for k, _, fmt in _MD_METRICS
+        ]
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"

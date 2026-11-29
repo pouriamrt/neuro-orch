@@ -1,0 +1,18 @@
+{
+  "greedy-cheapest": {
+    "solver_ms_p50": 0.0,
+    "solver_ms_p95": 0.0
+  },
+  "greedy-heft": {
+    "solver_ms_p50": 0.0,
+    "solver_ms_p95": 0.0
+  },
+  "llm-router-mock": {
+    "solver_ms_p50": 0.0,
+    "solver_ms_p95": 0.0
+  },
+  "ortools-rolling": {
+    "solver_ms_p50": 22.6882,
+    "solver_ms_p95": 129.34786
+  }
+}

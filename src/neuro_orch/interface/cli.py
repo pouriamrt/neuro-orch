@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sys
 from enum import StrEnum
@@ -16,6 +17,7 @@ from rich.table import Table
 from neuro_orch import __version__
 from neuro_orch.benchmark import (
     BenchmarkConfig,
+    markdown_summary,
     metrics_from_events,
     render_table,
     run_benchmark,
@@ -174,6 +176,16 @@ def benchmark(
     bench_path, timing_path = write_results(result, out)
     console.print(render_table(result))
     console.print(f"results: {bench_path}  timing: {timing_path}")
+
+
+@app.command()
+def report(
+    path: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="benchmark-<seed>.json")
+    ],
+) -> None:
+    """Print the benchmark results as markdown tables (for the README)."""
+    typer.echo(markdown_summary(json.loads(path.read_text(encoding="utf-8"))), nl=False)
 
 
 @app.command()

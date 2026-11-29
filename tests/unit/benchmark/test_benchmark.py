@@ -154,3 +154,11 @@ def test_results_json_uses_lf_and_carries_cis(tmp_path: Path) -> None:
     cis = json.loads(raw)["paired_ci_vs_reference"]["greedy-heft"]
     assert cis["makespan"] == [0.0, 0.0, 0.0]
     assert "ortools-rolling" not in json.loads(raw)["paired_ci_vs_reference"]
+
+
+def test_markdown_summary_puts_reference_first_with_cis(tmp_path: Path) -> None:
+    bench_path, _ = write_results(_result(), tmp_path)
+    md = benchmark.markdown_summary(json.loads(bench_path.read_text("utf-8")))
+    rows = [line for line in md.splitlines() if line.startswith("| ")]
+    assert rows[1].startswith("| **ortools-rolling** |")
+    assert "| greedy-heft | 0.0 [0.0, 0.0]" in md
