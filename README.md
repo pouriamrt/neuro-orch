@@ -199,8 +199,9 @@ Development: `uv run pytest` (166 tests, 96% coverage), `uv run ruff check .`, `
   [`presets/fleets.py`](src/neuro_orch/presets/fleets.py).
 - The budget only covers the tasks known at the start. Spawned fact-check tasks cost extra, which is one
   reason every strategy overruns the budget on some runs.
-- The real-API paths (`--runner litellm`, `--planner llm`) are unit-tested with mocks but have not been
-  run against live providers. No recorded LLM-planner run is published yet.
+- `--planner llm` has run live once, recorded in [`examples/llm_plan_example/`](examples/llm_plan_example)
+  with the goal, the validated 13-task DAG and the event log of its mock execution. `--runner litellm`
+  (live execution) is unit-tested with mocks but has not been run against live providers.
 - CI is configured for Linux and Windows but has not run yet; everything above was verified on one
   Windows machine. The demo is an asciinema cast; there is no GIF.
 

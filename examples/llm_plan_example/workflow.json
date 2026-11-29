@@ -1,0 +1,198 @@
+{
+  "budget_usd": null,
+  "deadline_s": null,
+  "id": "llm-plan",
+  "tasks": [
+    {
+      "deps": [],
+      "est_in": 800,
+      "est_out": 1000,
+      "id": "t1",
+      "min_reliability": 0.8,
+      "name": "Define report scope and outline",
+      "priority": 5,
+      "skills": [
+        "writing",
+        "research"
+      ]
+    },
+    {
+      "deps": [
+        "t1"
+      ],
+      "est_in": 2000,
+      "est_out": 3000,
+      "id": "t2",
+      "min_reliability": 0.85,
+      "name": "Research EV battery chemistries (LFP, NMC, NCA, solid-state, sodium-ion)",
+      "priority": 4,
+      "skills": [
+        "research"
+      ]
+    },
+    {
+      "deps": [
+        "t1"
+      ],
+      "est_in": 2000,
+      "est_out": 3000,
+      "id": "t3",
+      "min_reliability": 0.85,
+      "name": "Research top battery suppliers and market share",
+      "priority": 4,
+      "skills": [
+        "research"
+      ]
+    },
+    {
+      "deps": [
+        "t1"
+      ],
+      "est_in": 2500,
+      "est_out": 3000,
+      "id": "t4",
+      "min_reliability": 0.85,
+      "name": "Research cost trends and raw material prices",
+      "priority": 4,
+      "skills": [
+        "research",
+        "math"
+      ]
+    },
+    {
+      "deps": [
+        "t1"
+      ],
+      "est_in": 2500,
+      "est_out": 3000,
+      "id": "t5",
+      "min_reliability": 0.8,
+      "name": "Research 2030 outlook forecasts and policy drivers",
+      "priority": 4,
+      "skills": [
+        "research"
+      ]
+    },
+    {
+      "deps": [
+        "t4",
+        "t5"
+      ],
+      "est_in": 3500,
+      "est_out": 2500,
+      "id": "t6",
+      "min_reliability": 0.9,
+      "name": "Analyze cost per kWh trajectory and build 2030 projection model",
+      "priority": 3,
+      "skills": [
+        "code",
+        "math"
+      ]
+    },
+    {
+      "deps": [
+        "t2"
+      ],
+      "est_in": 3200,
+      "est_out": 2000,
+      "id": "t7",
+      "min_reliability": 0.8,
+      "name": "Draft chemistries section",
+      "priority": 3,
+      "skills": [
+        "writing"
+      ]
+    },
+    {
+      "deps": [
+        "t3"
+      ],
+      "est_in": 3200,
+      "est_out": 2000,
+      "id": "t8",
+      "min_reliability": 0.8,
+      "name": "Draft top suppliers section",
+      "priority": 3,
+      "skills": [
+        "writing"
+      ]
+    },
+    {
+      "deps": [
+        "t4",
+        "t6"
+      ],
+      "est_in": 4000,
+      "est_out": 2000,
+      "id": "t9",
+      "min_reliability": 0.8,
+      "name": "Draft cost trends section",
+      "priority": 3,
+      "skills": [
+        "writing"
+      ]
+    },
+    {
+      "deps": [
+        "t5",
+        "t6"
+      ],
+      "est_in": 4000,
+      "est_out": 2000,
+      "id": "t10",
+      "min_reliability": 0.8,
+      "name": "Draft 2030 outlook section",
+      "priority": 3,
+      "skills": [
+        "writing"
+      ]
+    },
+    {
+      "deps": [
+        "t7",
+        "t8",
+        "t9",
+        "t10"
+      ],
+      "est_in": 9000,
+      "est_out": 2000,
+      "id": "t11",
+      "min_reliability": 0.95,
+      "name": "Fact-check figures, market shares and claims",
+      "priority": 5,
+      "skills": [
+        "factcheck"
+      ]
+    },
+    {
+      "deps": [
+        "t11"
+      ],
+      "est_in": 8500,
+      "est_out": 800,
+      "id": "t12",
+      "min_reliability": 0.85,
+      "name": "Write executive summary",
+      "priority": 3,
+      "skills": [
+        "summarize",
+        "writing"
+      ]
+    },
+    {
+      "deps": [
+        "t11",
+        "t12"
+      ],
+      "est_in": 10000,
+      "est_out": 6000,
+      "id": "t13",
+      "min_reliability": 0.9,
+      "name": "Assemble and edit final report",
+      "priority": 5,
+      "skills": [
+        "writing"
+      ]
+    }
+  ]
+}
