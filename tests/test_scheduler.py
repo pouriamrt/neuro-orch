@@ -204,3 +204,41 @@ def test_task_over_tpm_ineligible() -> None:
     with pytest.raises(NoEligibleAgent) as exc:
         solve(req)
     assert any("tpm" in r for r in exc.value.reasons)
+
+
+def _cheap_fleet() -> Fleet:
+    return mk_fleet(mk_agent("A", lat=0.0, tps=10.0, cin=0.001, cout=0.002))  # 300 micro, 10 s
+
+
+def test_budget_infeasible_relaxes() -> None:
+    req = ScheduleRequest(
+        tasks=(mk_task("a"), mk_task("b")), fleet=_cheap_fleet(), budget_micro=600 - 500
+    )
+    p = solve(req)
+    assert p.status == "RELAXED"
+    assert p.relaxation is not None
+    assert p.relaxation.conflicts == ("budget",)
+    assert p.relaxation.slack_used["budget"] == 500
+    assert set(p.assignments) == {"a", "b"}
+
+
+def test_deadline_infeasible_relaxes() -> None:
+    chain = (mk_task("a"), mk_task("b", deps=("a",)), mk_task("c", deps=("b",)))
+    p = solve(ScheduleRequest(tasks=chain, fleet=_cheap_fleet(), deadline_s=20))
+    assert p.relaxation is not None
+    assert "deadline" in p.relaxation.conflicts
+    assert p.relaxation.slack_used["deadline"] == 10
+    assert p.makespan == 30
+
+
+def test_both_infeasible_names_both() -> None:
+    chain = (mk_task("a"), mk_task("b", deps=("a",)))
+    p = solve(ScheduleRequest(tasks=chain, fleet=_cheap_fleet(), budget_micro=0, deadline_s=5))
+    assert p.relaxation is not None
+    assert p.relaxation.conflicts == ("budget", "deadline")
+
+
+def test_feasible_budget_is_not_relaxed() -> None:
+    p = solve(ScheduleRequest(tasks=(mk_task("a"),), fleet=_cheap_fleet(), budget_micro=300))
+    assert p.status != "RELAXED"
+    assert p.relaxation is None

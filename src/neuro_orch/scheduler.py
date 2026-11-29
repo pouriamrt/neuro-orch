@@ -17,6 +17,7 @@ from neuro_orch.models import (
     AgentProfile,
     Assignment,
     Fleet,
+    InfeasibilityReport,
     NoEligibleAgent,
     Plan,
     PlanStatus,
@@ -227,11 +228,20 @@ class _Builder:
         pinned_ends = [max(a.end, self.req.now + 1) for a in self.req.pinned.values()]
         self.m.add_max_equality(self.makespan, [self.req.now, *pinned_ends, *self.end.values()])
 
-    def add_budget_deadline(self) -> None:
-        if self.req.budget_micro is not None:
-            self.m.add(self.cost_expr <= self.req.budget_micro)
-        if self.req.deadline_s is not None:
-            self.m.add(self.makespan <= self.req.deadline_s)
+    def add_budget_deadline(self, relax: bool = False) -> dict[str, cp_model.IntVar]:
+        """Soft families. With ``relax`` each gets a non-negative slack var, returned by name."""
+        slack: dict[str, cp_model.IntVar] = {}
+        budget, deadline = self.req.budget_micro, self.req.deadline_s
+        if budget is not None:
+            if relax:
+                ub = max(0, -budget) + sum(max(p.cost for p in ps) for ps in self.pairs.values())
+                slack["budget"] = self.m.new_int_var(0, ub, "slack[budget]")
+            self.m.add(self.cost_expr <= budget + slack.get("budget", 0))
+        if deadline is not None:
+            if relax:
+                slack["deadline"] = self.m.new_int_var(0, self.horizon, "slack[deadline]")
+            self.m.add(self.makespan <= deadline + slack.get("deadline", 0))
+        return slack
 
     def objective(self) -> cp_model.LinearExpr:
         w_m, w_c, w_r = self.cfg.weights
@@ -357,7 +367,48 @@ def solve(req: ScheduleRequest, cfg: SolverConfig = SolverConfig()) -> Plan:
     b.add_hints()
     s = b.solver()
     status = s.solve(b.m)
-    if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+    if status in _FOUND:
         name: PlanStatus = "OPTIMAL" if status == cp_model.OPTIMAL else "FEASIBLE"
         return b.extract(s, name)
+    has_soft = req.budget_micro is not None or req.deadline_s is not None
+    if status == cp_model.INFEASIBLE and has_soft:
+        log.info("schedule infeasible; relaxing budget/deadline")
+        return _solve_relaxed(req, cfg)
     raise SchedulerError(f"no plan found: solver status {s.status_name(status)}")
+
+
+_FOUND = (cp_model.OPTIMAL, cp_model.FEASIBLE)
+
+
+def _solve_relaxed(req: ScheduleRequest, cfg: SolverConfig) -> Plan:
+    """Lexicographic relaxation: (1) minimize total slack, (2) fix it, optimize the objective.
+
+    The families with slack > 0 after (1) are the conflicting ones.
+    """
+    b = _Builder(req, cfg)
+    b.build()
+    slack = b.add_budget_deadline(relax=True)
+    b.m.minimize(sum(slack.values()))
+    b.add_hints()
+    s1 = b.solver()
+    if s1.solve(b.m) not in _FOUND:
+        raise SchedulerError("no plan found even after relaxing budget and deadline")
+    found = {k: s1.value(v) for k, v in slack.items()}
+    for k, v in slack.items():
+        b.m.add(v <= found[k])
+    b.m.clear_hints()  # type: ignore[no-untyped-call]  # ortools stub gap
+    for ps in b.pairs.values():
+        for p in ps:
+            b.m.add_hint(p.x, s1.boolean_value(p.x))
+    b.m.minimize(b.objective())
+    s2 = b.solver()
+    if s2.solve(b.m) not in _FOUND:
+        raise SchedulerError("relaxed re-optimization found no plan")
+    plan = b.extract(s2, "RELAXED")
+    report = InfeasibilityReport(
+        conflicts=tuple(sorted(k for k, v in found.items() if v > 0)),
+        slack_used={k: s2.value(v) for k, v in sorted(slack.items())},
+    )
+    return plan.model_copy(
+        update={"relaxation": report, "solve_ms": (s1.wall_time + s2.wall_time) * 1000}
+    )
