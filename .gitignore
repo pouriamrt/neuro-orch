@@ -27,3 +27,4 @@ results/runs/
 .code-review-graph/
 .codegraph/
 .claude/
+.sentrux/
