@@ -59,8 +59,8 @@ What makes it worth a look:
 - Provider rate limits are encoded exactly. Each request gets a 60-second interval, and cumulative
   constraints handle the sliding TPM/RPM window, so there are no time buckets.
 - Re-planning is not free. A solve-once ablation is faster than the rolling planner. A
-  pre-registered test on 80 fresh DAGs traced most of the gap to how a re-solve handles a budget it
-  can no longer meet ([v0.2](#v02-what-the-budget-costs-in-time)).
+  pre-registered test on 80 fresh DAGs traced about 70% of the gap to how a re-solve handles a budget
+  it can no longer meet ([v0.2](#v02-what-the-budget-costs-in-time)).
 - The numbers are reproducible: `results/benchmark-0.json` is byte-identical on rerun, and a test checks
   it across interpreter hash seeds. Model speeds are measured, not assumed.
 
@@ -212,8 +212,9 @@ On these seeds `ortools-rolling` averages 130.8 s and $0.0967 per run.
   only a correlation; this is the direct test, and it supports the budget explanation.
 - `ortools-rolling-priced` is opt-in because it spends more by design. Whether 15 s is worth $0.0004 is
   the user's call, not the planner's.
-- Static stays fastest, but on these seeds it also overspends most and completes about 1 point fewer
-  tasks.
+- Static stays fastest. Compared directly, a contrast computed after the fact, it beats
+  `ortools-rolling-priced` by 5.9 s (CI [1.4, 11.6]) but completes 1.3 points fewer tasks (CI [0.5,
+  2.4]). Their overspend is tied (CI includes zero).
 - One v0.1 conclusion did not hold up. On these seeds, dropping the risk term costs 1.0 point of success
   rate (CI [0.3, 1.9]); on seeds 0-19 the two were tied.
 
@@ -440,7 +441,7 @@ Development: `uv run pytest` (220 tests, 96% coverage), `uv run ruff check .`, `
   with the goal, the validated 13-task DAG and the event log of its mock execution. Live execution has
   one recorded run ([above](#a-live-run)); real-API behaviour beyond that is covered by mocked tests.
 - Rolling re-planning still loses to solving once when the budget binds. Pricing the overspend closes
-  most of the gap by spending a little more ([v0.2](#v02-what-the-budget-costs-in-time)). With the
+  about 70% of the gap by spending a little more ([v0.2](#v02-what-the-budget-costs-in-time)). With the
   default settings the planner stays closer to the budget and is slower.
 - CI passes on Ubuntu and Windows with Python 3.13 and 3.14, including the cross-process
   reproducibility test. The published `benchmark-0.json` itself was produced and byte-checked on
