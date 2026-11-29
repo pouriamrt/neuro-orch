@@ -240,3 +240,22 @@ def test_budget_relaxations_counted() -> None:
         ev(3.0, EventType.FINISH, task="a"),
     ]
     assert metrics_from_events(events, None).n_budget_relaxations == 1
+
+
+def test_budget_panic_analysis_written_to_json(tmp_path: Path) -> None:
+    def m(mk: float, relax: int) -> RunMetrics:
+        return RunMetrics(mk, 1.0, 1.0, 0, 0, 0.0, 0, 1.0, 1, (1.0,), 0.0, 0, relax)
+
+    res = BenchmarkResult(
+        cfg=BenchmarkConfig(n_dags=1, n_realizations=4),
+        runs={
+            "ortools-rolling": [m(100, 2), m(100, 0), m(120, 3), m(100, 0)],
+            "ortools-static": [m(60, 0), m(98, 0), m(70, 0), m(96, 0)],
+        },
+    )
+    bench_path, _ = write_results(res, tmp_path, ablations={"ortools-static"})
+    panic = json.loads(bench_path.read_text("utf-8"))["analysis"]["budget_panic"]
+    assert panic["runs_with_budget_relaxation"] == 2
+    assert panic["mean_gap_with_relaxation_s"] == -45.0
+    assert panic["mean_gap_without_relaxation_s"] == -3.0
+    assert panic["pearson_r_relaxations_vs_gap"] < 0

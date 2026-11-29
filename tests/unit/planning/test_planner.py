@@ -97,3 +97,16 @@ async def test_llm_plan_rejects_empty_plan(monkeypatch: pytest.MonkeyPatch) -> N
 def test_random_workflow_rejects_nonpositive_size() -> None:
     with pytest.raises(ValueError, match=">= 1"):
         random_workflow(0, n_tasks=0)
+
+
+def test_templates_have_goal_and_descriptive_names() -> None:
+    for name in TEMPLATES:
+        wf = template(name)
+        assert wf.goal
+        assert all(len(t.name.split()) >= 4 for t in wf.tasks), name
+
+
+def test_research_report_polish_sees_draft_and_check() -> None:
+    wf = template("research_report")
+    assert {"draft", "check"} <= set(wf.task("polish").deps)
+    assert {"draft", "summ_a", "summ_b", "summ_c", "stats"} <= set(wf.task("check").deps)

@@ -66,6 +66,29 @@ def win_loss_tie(result: BenchmarkResult, name: str, metric: str) -> dict[str, i
     return counts
 
 
+def budget_panic(result: BenchmarkResult, static: str = "ortools-static") -> dict[str, Any] | None:
+    """Does budget relaxation explain the static-vs-rolling makespan gap? Per paired run."""
+    ref, other = result.runs.get(REFERENCE), result.runs.get(static)
+    if not ref or not other or len(ref) != len(other):
+        return None
+    pairs = [
+        (r.n_budget_relaxations, s.makespan - r.makespan) for r, s in zip(ref, other, strict=True)
+    ]
+    relaxed = [gap for n, gap in pairs if n > 0]
+    clean = [gap for n, gap in pairs if n == 0]
+    xs, ys = [float(n) for n, _ in pairs], [gap for _, gap in pairs]
+    varied = len(set(xs)) > 1 and len(set(ys)) > 1
+    return {
+        "gap_definition": f"{static} makespan - {REFERENCE} makespan, per paired run (seconds)",
+        "runs_with_budget_relaxation": len(relaxed),
+        "runs_without_budget_relaxation": len(clean),
+        "mean_gap_with_relaxation_s": statistics.fmean(relaxed) if relaxed else None,
+        "mean_gap_without_relaxation_s": statistics.fmean(clean) if clean else None,
+        "pearson_r_relaxations_vs_gap": statistics.correlation(xs, ys) if varied else None,
+        "mean_budget_relaxations_per_run": statistics.fmean(xs),
+    }
+
+
 def _percentile(sorted_vals: Sequence[float], q: float) -> float:
     if not sorted_vals:
         return 0.0

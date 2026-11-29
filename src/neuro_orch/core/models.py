@@ -136,6 +136,7 @@ class Workflow(_Frozen):
     tasks: tuple[TaskNode, ...]
     budget_usd: NonNegativeFloat | None = None
     deadline_s: PositiveInt | None = None
+    goal: str | None = None  # what the whole workflow is for; real runners put it in every prompt
     _index: dict[str, TaskNode] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
@@ -187,6 +188,7 @@ class Workflow(_Frozen):
             tasks=(*rewired, *spawned),
             budget_usd=self.budget_usd,
             deadline_s=self.deadline_s,
+            goal=self.goal,
         )
 
 
@@ -214,6 +216,7 @@ class RunResult(_Frozen):
     status: RunStatus
     spawned: tuple[TaskNode, ...] = ()
     output: str | None = None  # generated text (real runners); None in simulation
+    truncated: bool = False  # the backend stopped at max_tokens, so ``output`` is incomplete
 
 
 class Assignment(_Frozen):

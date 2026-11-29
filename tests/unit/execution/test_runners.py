@@ -180,12 +180,13 @@ async def test_prompt_carries_parent_outputs_and_target_length(
     monkeypatch.setattr(litellm, "acompletion", fake)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     task = mk_task("draft", deps=("research",), est_out=800)
-    res = await LiteLLMRunner().run(
+    res = await LiteLLMRunner(goal="EV battery report").run(
         task, mk_agent("a", provider="anthropic"), 0, 0.0, context={"research": "LFP is cheap."}
     )
     prompt = sent["messages"][0]["content"]  # type: ignore[index]
     assert "LFP is cheap." in prompt and "research" in prompt
-    assert "600 words" in prompt  # 800 tokens ~ 600 words
+    assert "under 600 words" in prompt  # 800 tokens ~ 600 words, as a hard limit
+    assert "EV battery report" in prompt
     assert res.output == "the generated text"
 
 
@@ -204,3 +205,24 @@ async def test_long_parent_output_is_truncated(monkeypatch: pytest.MonkeyPatch) 
     )
     prompt = sent["messages"][0]["content"]  # type: ignore[index]
     assert len(prompt) < 20_000 and "[truncated]" in prompt
+
+
+async def test_low_reasoning_effort_and_truncation_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: dict[str, object] = {}
+
+    class _Cut(_RespWithText):
+        class _C:
+            message = _Msg()
+            finish_reason = "length"
+
+        choices = (_C(),)
+
+    async def fake(**kw: object) -> _Cut:
+        sent.update(kw)
+        return _Cut()
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    res = await LiteLLMRunner().run(mk_task("t"), mk_agent("a", provider="anthropic"), 0, 0.0)
+    assert sent["reasoning_effort"] == "low" and sent["drop_params"] is True
+    assert res.truncated is True

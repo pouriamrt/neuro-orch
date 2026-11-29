@@ -318,3 +318,18 @@ def test_failure_resets_consecutive_429_counter() -> None:
     waits = [e.data["backoff_s"] for e in _of(events, EventType.RATE_LIMITED)]
     assert waits[1] > 4.0  # second consecutive 429
     assert waits[2] <= 2.5  # first 429 after the failure starts over at j = 0
+
+
+def test_truncated_output_is_flagged_in_the_log() -> None:
+    def cut(t: TaskNode, a: AgentProfile, attempt: int, n: int) -> RunResult | None:
+        return RunResult(
+            tokens_in=1,
+            tokens_out=9,
+            duration_s=1.0,
+            status=RunStatus.OK,
+            output="partial",
+            truncated=True,
+        )
+
+    events = _run(Workflow(id="w", tasks=(mk_task("a"),)), runner=ScriptedRunner(cut))
+    assert _of(events, EventType.FINISH)[0].data["truncated"] is True

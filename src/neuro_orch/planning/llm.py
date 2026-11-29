@@ -21,7 +21,7 @@ MAX_TASKS = 60
 LLM_TIMEOUT_S = 120.0
 
 
-def _validate(draft: PlanDraft, skills: Sequence[str]) -> Workflow:
+def _validate(draft: PlanDraft, skills: Sequence[str], goal: str) -> Workflow:
     if not 1 <= len(draft.tasks) <= MAX_TASKS:
         raise WorkflowValidationError(
             f"plan must have 1..{MAX_TASKS} tasks, got {len(draft.tasks)}"
@@ -29,7 +29,7 @@ def _validate(draft: PlanDraft, skills: Sequence[str]) -> Workflow:
     unknown = sorted({s for t in draft.tasks for s in t.skills} - set(skills))
     if unknown:
         raise WorkflowValidationError(f"unknown skills {unknown}; allowed: {sorted(skills)}")
-    return Workflow(id="llm-plan", tasks=tuple(draft.tasks))
+    return Workflow(id="llm-plan", tasks=tuple(draft.tasks), goal=goal)
 
 
 async def llm_plan(
@@ -50,7 +50,7 @@ async def llm_plan(
         )
         content = resp.choices[0].message.content or ""
         try:
-            return _validate(PlanDraft.model_validate_json(content), skills)
+            return _validate(PlanDraft.model_validate_json(content), skills, goal)
         except (ValidationError, WorkflowValidationError) as exc:
             error = exc
             log.warning("llm plan rejected: %s", exc)

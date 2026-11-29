@@ -102,7 +102,8 @@ def _workflow(
         except Exception as exc:  # network/auth/SDK errors: report, don't traceback
             raise NeuroOrchError(f"LLM planner call failed: {type(exc).__name__}: {exc}") from exc
     if template_name is not None:
-        return template(template_name)
+        wf = template(template_name)
+        return wf.model_copy(update={"goal": goal}) if goal else wf
     return random_workflow(0 if random_seed is None else random_seed)
 
 
@@ -126,7 +127,9 @@ def run(
     template_name: Annotated[str | None, typer.Option("--template", help="Template name.")] = None,
     random_seed: Annotated[int | None, typer.Option(help="Random DAG seed.")] = None,
     planner: Annotated[PlannerKind, typer.Option()] = PlannerKind.templates,
-    goal: Annotated[str | None, typer.Option(help="Goal text for --planner llm.")] = None,
+    goal: Annotated[
+        str | None, typer.Option(help="Workflow goal (required for --planner llm).")
+    ] = None,
     runner_kind: Annotated[RunnerKind, typer.Option("--runner")] = RunnerKind.mock,
     fleet_kind: Annotated[FleetKind, typer.Option("--fleet")] = FleetKind.default,
     strategy: Annotated[str, typer.Option(help="Scheduling strategy.")] = "ortools-rolling",
@@ -146,7 +149,7 @@ def run(
         clock: Clock
         if runner_kind is RunnerKind.litellm:
             LiteLLMRunner.preflight(fleet)
-            backend, clock = LiteLLMRunner(), RealClock()
+            backend, clock = LiteLLMRunner(goal=wf.goal), RealClock()
         else:
             backend, clock = MockStochasticRunner(MockEnvironment(seed, fleet)), VirtualClock()
         events = asyncio.run(

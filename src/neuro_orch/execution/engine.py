@@ -254,6 +254,8 @@ class _Engine:
         if result.output is not None:
             s.outputs[tid] = result.output
             data["output"] = result.output  # only real runs produce text; simulated logs unchanged
+        if result.truncated:
+            data["truncated"] = True
         self.emit(self.ev(EventType.FINISH, **common, data=data))
         if result.spawned:
             s.workflow = s.workflow.with_spawned(tid, result.spawned)

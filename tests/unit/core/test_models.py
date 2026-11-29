@@ -92,3 +92,8 @@ def test_task_requires_skills() -> None:
 def test_event_roundtrip_property(t: float, kind: EventType, tokens: int, task: str | None) -> None:
     ev = Event(t=t, type=kind, task=task, tokens_in=tokens)
     assert Event.from_json(ev.to_json()) == ev
+
+
+def test_with_spawned_keeps_goal() -> None:
+    wf = Workflow(id="w", tasks=(mk_task("r"),), goal="report on X")
+    assert wf.with_spawned("r", (mk_task("r.fc0"),)).goal == "report on X"

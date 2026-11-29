@@ -18,6 +18,7 @@ from neuro_orch.benchmark.analysis import (
     REFERENCE,
     TIE_TOLERANCE,
     WLT_METRICS,
+    budget_panic,
     paired_cis,
     solver_overhead,
     win_loss_tie,
@@ -65,6 +66,7 @@ def write_results(
             "tie_tolerance": TIE_TOLERANCE,
             "metrics": {n: {m: win_loss_tie(result, n, m) for m in WLT_METRICS} for n in others},
         },
+        "analysis": {"budget_panic": budget_panic(result)},
     }
     timing = {n: solver_overhead(result.runs[n]) for n in names}
     bench_path = out_dir / f"benchmark-{seed}.json"

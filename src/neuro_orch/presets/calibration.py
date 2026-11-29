@@ -18,6 +18,7 @@ from pathlib import Path
 
 from neuro_orch.core.models import AgentProfile, RunStatus, TaskNode
 from neuro_orch.execution.runners.base import BaseAgentRunner
+from neuro_orch.execution.runners.litellm_runner import REASONING_EFFORT
 
 log = logging.getLogger(__name__)
 
@@ -131,6 +132,7 @@ def write_calibration(
             f"{PROBE_REPEATS} calls per probe length after 1 discarded warm-up call per model"
         ),
         "probe_lengths": list(PROBE_LENGTHS),
+        "reasoning_effort": REASONING_EFFORT,  # probes run exactly like workflow steps
         "models": {
             m: {
                 "base_latency_s": round(lat, 3),
