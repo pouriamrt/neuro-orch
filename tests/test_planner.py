@@ -1,10 +1,14 @@
 """Template, random and LLM planners."""
 
+import json
+from types import SimpleNamespace
+
+import litellm
 import pytest
 
 from neuro_orch.fleet import benchmark_fleet, default_fleet
-from neuro_orch.models import NeuroOrchError
-from neuro_orch.planner import TEMPLATES, random_workflow, template
+from neuro_orch.models import NeuroOrchError, WorkflowValidationError
+from neuro_orch.planner import TEMPLATES, llm_plan, random_workflow, template
 from neuro_orch.scheduler import ScheduleRequest, eligible_agents, solve
 
 
@@ -42,3 +46,43 @@ def test_random_schedulable_on_benchmark_fleet() -> None:
     for seed in range(20):
         for task in random_workflow(seed).tasks:
             assert eligible_agents(task, fleet), (seed, task.id)
+
+
+def _draft(*tasks: dict[str, object]) -> str:
+    return json.dumps({"tasks": list(tasks)})
+
+
+def _t(id: str, skill: str, *deps: str) -> dict[str, object]:
+    return {"id": id, "name": id, "skills": [skill], "est_in": 100, "est_out": 100, "deps": deps}
+
+
+def _patch(monkeypatch: pytest.MonkeyPatch, replies: list[str]) -> list[dict[str, object]]:
+    calls: list[dict[str, object]] = []
+
+    async def fake(**kw: object) -> SimpleNamespace:
+        calls.append(kw)
+        content = replies.pop(0)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    return calls
+
+
+async def test_llm_plan_valid(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch(monkeypatch, [_draft(_t("a", "research"), _t("b", "writing", "a"))])
+    wf = await llm_plan("write a report")
+    assert [t.id for t in wf.tasks] == ["a", "b"]
+
+
+async def test_llm_plan_retries_once_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _patch(monkeypatch, [_draft(_t("a", "research", "a")), _draft(_t("a", "research"))])
+    wf = await llm_plan("g")
+    assert len(wf.tasks) == 1
+    assert "invalid" in str(calls[1]["messages"])
+
+
+async def test_llm_plan_unknown_skill_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    bad = _draft(_t("a", "vision"))
+    _patch(monkeypatch, [bad, bad])
+    with pytest.raises(WorkflowValidationError, match="vision"):
+        await llm_plan("g")

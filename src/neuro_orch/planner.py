@@ -6,10 +6,12 @@ import hashlib
 import logging
 import math
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+
+from pydantic import BaseModel, ValidationError
 
 from neuro_orch.fleet import SKILLS
-from neuro_orch.models import NeuroOrchError, TaskNode, Workflow
+from neuro_orch.models import NeuroOrchError, TaskNode, Workflow, WorkflowValidationError
 
 log = logging.getLogger(__name__)
 
@@ -144,3 +146,45 @@ def random_workflow(seed: int, n_tasks: int | None = None) -> Workflow:
             k += 1
         earlier.extend(layer)
     return Workflow(id=f"random-{seed}", tasks=tuple(tasks))
+
+
+class PlanDraft(BaseModel):
+    tasks: list[TaskNode]
+
+
+def _validate(draft: PlanDraft, skills: Sequence[str]) -> Workflow:
+    unknown = sorted({s for t in draft.tasks for s in t.skills} - set(skills))
+    if unknown:
+        raise WorkflowValidationError(f"unknown skills {unknown}; allowed: {sorted(skills)}")
+    return Workflow(id="llm-plan", tasks=tuple(draft.tasks))
+
+
+async def llm_plan(
+    goal: str, *, model: str = "claude-sonnet-5-5", skills: Sequence[str] = SKILLS
+) -> Workflow:
+    import litellm  # lazy: only needed when planning with a real model
+
+    prompt = (
+        f"Decompose this goal into a DAG of tasks: {goal}\n"
+        f"Each task needs id, name, skills (subset of {list(skills)}), est_in, est_out "
+        "(token estimates), deps (ids of earlier tasks), priority 1-5, min_reliability 0-1."
+    )
+    messages = [{"role": "user", "content": prompt}]
+    error: Exception | None = None
+    for _ in range(2):
+        resp = await litellm.acompletion(model=model, messages=messages, response_format=PlanDraft)
+        content = resp.choices[0].message.content
+        try:
+            return _validate(PlanDraft.model_validate_json(content), skills)
+        except (ValidationError, WorkflowValidationError) as exc:
+            error = exc
+            log.warning("llm plan rejected: %s", exc)
+            messages = [
+                *messages,
+                {"role": "assistant", "content": content},
+                {
+                    "role": "user",
+                    "content": f"That plan was invalid: {exc}. Fix it and reply again.",
+                },
+            ]
+    raise WorkflowValidationError(f"LLM plan invalid after retry: {error}")
