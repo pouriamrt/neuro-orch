@@ -258,8 +258,13 @@ Development: `uv run pytest` (166 tests, 96% coverage), `uv run ruff check .`, `
 - The budget only covers the tasks known at the start. Spawned fact-check tasks cost extra, which is one
   reason every strategy overruns the budget on some runs.
 - `--planner llm` has run live once, recorded in [`examples/llm_plan_example/`](examples/llm_plan_example)
-  with the goal, the validated 13-task DAG and the event log of its mock execution. `--runner litellm`
-  (live execution) is unit-tested with mocks but has not been run against live providers.
+  with the goal, the validated 13-task DAG and the event log of its mock execution. Live execution
+  (`--runner litellm`) has also run once: [`examples/live_run/run.jsonl`](examples/live_run/run.jsonl)
+  holds the `research_report` template on `--fleet cloud`, with 11 tasks, 100% success, no 429s, 18.8 s
+  and about $0.003. That run exposed two gaps. The default prompt sends only the task name and skills,
+  not the parents' outputs, so real input was about 30 tokens against estimates of 400 to 3,000, and the
+  tasks are not yet a real pipeline. The fleet's speed estimates are also conservative: calls took 1 to
+  3 s where 3 to 14 s were planned, so every completion triggered a re-solve, each taking 2 to 16 ms.
 - CI passes on Ubuntu and Windows with Python 3.13 and 3.14, including the cross-process
   reproducibility test. The published `benchmark-0.json` itself was produced and byte-checked on
   Windows only; whether Linux reproduces the same bytes has not been compared.
