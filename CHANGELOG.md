@@ -3,6 +3,23 @@
 All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.2.0] - 2026-11-29
+
+### Added
+- `SolverConfig(overspend_penalty=λ)`: when the budget or deadline cannot be met, one solve prices the
+  slack (an overspent micro-USD weighs 1 + λ) instead of minimizing it first. Opt-in ablation
+  `ortools-rolling-priced` (λ = 2). On 80 fresh DAGs it is 15.2 s faster than `ortools-rolling`
+  (CI [8.5, 23.2]) for $0.0004 more overspend per run.
+- `SolverConfig(cost_ref="paid")`: normalizes the cost term by at least the cheapest paid plan.
+  Ablation `ortools-rolling-paidref`. It did not meet its pre-registered promotion rule on the fresh
+  seeds (-1.4 s, CI [-4.0, 1.6]), so the default is unchanged.
+- `results/preregistration-0.2.md`, the tuning sweep `results/sweep-0.2-1000.json`, and the
+  confirmation run `results/benchmark-2000.json` (seeds 2000-2079).
+
+### Changed
+- `results/benchmark-0.json` gains the two new ablations. Every v0.1 strategy and ablation block is
+  byte-identical.
+
 ## [0.1.0] - 2026-11-29
 
 ### Added

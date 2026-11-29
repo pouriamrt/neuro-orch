@@ -1,6 +1,6 @@
 [project]
 name = "neuro-orch"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deterministic CP-SAT rolling-horizon scheduler for heterogeneous multi-agent LLM workflows."
 readme = "README.md"
 license = "MIT"

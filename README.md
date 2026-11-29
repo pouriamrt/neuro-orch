@@ -55,11 +55,12 @@ flowchart LR
 What makes it worth a look:
 
 - Against a capacity-aware HEFT baseline, it finishes **45% sooner** and costs **11% less**, with
-  paired 95% CIs that exclude zero ([results](#results)).
+  paired 95% CIs that exclude zero ([results](#results)). On 80 fresh DAGs the gap is 142 s.
 - Provider rate limits are encoded exactly. Each request gets a 60-second interval, and cumulative
   constraints handle the sliding TPM/RPM window, so there are no time buckets.
-- Re-planning is not free. A solve-once ablation is faster than the rolling planner, and budget
-  relaxation is a plausible cause ([ablations](#ablations-what-re-planning-buys)).
+- Re-planning is not free. A solve-once ablation is faster than the rolling planner. A
+  pre-registered test on 80 fresh DAGs traced most of the gap to how a re-solve handles a budget it
+  can no longer meet ([v0.2](#v02-what-the-budget-costs-in-time)).
 - The numbers are reproducible: `results/benchmark-0.json` is byte-identical on rerun, and a test checks
   it across interpreter hash seeds. Model speeds are measured, not assumed.
 
@@ -118,36 +119,45 @@ How to read them:
 
 ### Ablations: what re-planning buys
 
-Two variants ran on the same seeds and random numbers and are reported apart from the comparison.
+Four variants ran on the same seeds and random numbers and are reported apart from the comparison.
 `ortools-static` solves the same CP-SAT model once at t=0 and never re-solves. Spawned subtasks, which
 its plan cannot know about, go to the cheapest eligible agent: 2.57 tasks per run on average.
-`ortools-rolling-risk0` drops the risk term from the objective, as a post-hoc sensitivity check.
+`ortools-rolling-risk0` drops the risk term from the objective, as a post-hoc sensitivity check. The two
+v0.2 variants, `ortools-rolling-paidref` and `ortools-rolling-priced`, are explained
+[below](#v02-what-the-budget-costs-in-time). Their rows on these seeds are for comparison only, because
+these seeds suggested the hypothesis they test.
 
 Ablations (same seeds and random numbers, reported apart from the comparison):
 
 | strategy | makespan (s) | cost ($) | $ per completed task | 429s | OOMs | budget violations | success rate |
 |---|---|---|---|---|---|---|---|
+| ortools-rolling-paidref | 112.9 | 0.0800 | 0.00277 | 1.47 | 0.02 | 0.38 | 0.974 |
+| ortools-rolling-priced | 106.5 | 0.0802 | 0.00277 | 1.40 | 0.00 | 0.40 | 0.976 |
 | ortools-rolling-risk0 | 113.6 | 0.0768 | 0.00268 | 1.18 | 0.03 | 0.27 | 0.973 |
 | ortools-static | 98.5 | 0.0817 | 0.00285 | 1.53 | 0.02 | 0.38 | 0.964 |
 
-Tasks per run dispatched without a CP-SAT plan: ortools-rolling-risk0 0.00, ortools-static 2.57.
+Tasks per run dispatched without a CP-SAT plan: ortools-rolling-paidref 0.00, ortools-rolling-priced 0.00, ortools-rolling-risk0 0.00, ortools-static 2.57.
 
 | vs reference | makespan (s) | cost ($) | $ per completed task | 429s | OOMs | budget violations | success rate |
 |---|---|---|---|---|---|---|---|
+| ortools-rolling-paidref | -10.3 [-24.0, -2.0] | 0.0003 [-0.0001, 0.0006] | 0.00001 [0.00000, 0.00002] | 0.15 [-0.03, 0.37] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | 0.000 [0.000, 0.000] |
+| ortools-rolling-priced | -16.6 [-29.9, -5.3] | 0.0005 [0.0002, 0.0007] | 0.00001 [0.00000, 0.00002] | 0.08 [0.02, 0.17] | -0.02 [-0.05, 0.00] | 0.02 [0.00, 0.05] | 0.001 [0.000, 0.003] |
 | ortools-rolling-risk0 | -9.6 [-19.2, -1.3] | -0.0030 [-0.0048, -0.0015] | -0.00008 [-0.00013, -0.00004] | -0.13 [-0.55, 0.23] | 0.02 [0.00, 0.05] | -0.12 [-0.20, -0.03] | -0.002 [-0.005, 0.001] |
 | ortools-static | -24.6 [-42.6, -8.8] | 0.0019 [-0.0020, 0.0058] | 0.00009 [-0.00001, 0.00022] | 0.22 [-0.22, 0.63] | 0.00 [0.00, 0.00] | 0.00 [-0.08, 0.10] | -0.011 [-0.032, 0.001] |
 
 | vs reference | makespan (rolling better / other better / tie) | cost_usd (rolling better / other better / tie) |
 |---|---|---|
+| ortools-rolling-paidref | 3 / 11 / 6 | 6 / 1 / 13 |
+| ortools-rolling-priced | 2 / 9 / 9 | 8 / 0 / 12 |
 | ortools-rolling-risk0 | 4 / 12 / 4 | 0 / 15 / 5 |
 | ortools-static | 5 / 14 / 1 | 12 / 6 / 2 |
 
 The static variant is faster than the rolling planner: 24.6 s on average (CI [8.8, 42.6]), and faster on
-14 of the 20 DAGs. Cost and success rate are tied. A plausible but not established explanation is budget
-relaxation. When realized spending runs past what the remaining budget allows, the re-solve's
-lexicographic relaxation first minimizes the overspend, so every remaining task goes to its cheapest
-eligible agent (70 of 70 such dispatches on the tuning seeds). In this fleet the shift lands mostly on
-the free local model, the slowest agent and limited to one task at a time: its share of rolling's
+14 of the 20 DAGs. Cost and success rate are tied. In v0.1 the explanation was budget relaxation,
+plausible but not established; v0.2 tested it on fresh seeds (next section). When realized spending
+runs past what the remaining budget allows, the re-solve's lexicographic relaxation first minimizes
+the overspend, so every remaining task goes to its cheapest eligible agent (70 of 70 such dispatches
+on the tuning seeds). In this fleet the shift lands mostly on the free local model, the slowest agent and limited to one task at a time: its share of rolling's
 dispatches rises from about 3% to 28% after the first relaxation. The static plan never sees the
 realized spend. In the 19 rolling runs with at least one budget relaxation, static is 61.4 s faster; in
 the 41 runs without one, the gap is 7.6 s. That run-level split overstates the evidence, though: at the
@@ -157,8 +167,63 @@ more confound: static sends the 2.57 spawned tasks per run to their cheapest age
 the budget. The run-level numbers are in `analysis.budget_panic` in the results file.
 
 Dropping the risk term makes plans 9.6 s faster (CI [1.3, 19.2]) and slightly cheaper, with a success
-rate that is statistically tied. It was evaluated after the fact on the reporting seeds and did not
-change any default.
+rate that is statistically tied on these seeds. It was evaluated after the fact on the reporting seeds
+and did not change any default. On the fresh v0.2 seeds it lowers success rate by 1 point (below).
+
+### v0.2: what the budget costs in time
+
+v0.2 tested the budget explanation on seeds the earlier analysis never saw. The rules were committed in
+[`results/preregistration-0.2.md`](results/preregistration-0.2.md) before the penalty sweep and before
+any fresh-seed run. Diagnostics on the tuning seeds 1000-1019 had found two things. Every rolling
+variant that ran faster also overspent more, so most of the gap is a trade between speed and budget.
+And the cost term's reference, the cost of the cheapest plan, collapses to 1 micro-dollar once only free
+work is left, after which cost outweighs everything else in the objective.
+
+Two opt-in variants test those findings. Both are off by default, so the v0.1 strategy rows above are
+byte-identical to v0.1.
+
+- `ortools-rolling-paidref` sets `SolverConfig(cost_ref="paid")`: the cost term is normalized by at
+  least the cheapest plan over paid agents.
+- `ortools-rolling-priced` sets `SolverConfig(overspend_penalty=2.0)`. When the budget cannot be met, one
+  solve charges each overspent micro-dollar 2× the cost coefficient on top of the cost term, so
+  overspending weighs 3× normal spending and is traded against time. v0.1 instead minimizes the
+  overspend first, which sends the remaining work to the cheapest, slowest agents. The value 2 came from
+  a grid of seven values on the tuning seeds, picked by the frozen rule
+  ([`results/sweep-0.2-1000.json`](results/sweep-0.2-1000.json)).
+
+The confirmation ran once, on 80 fresh DAGs (seeds 2000-2079, 3 realizations each, 240 paired runs). It
+used 80 DAGs rather than 20 because 20 could not detect a 5 s effect. Against `ortools-rolling`, mean
+[95% CI over DAGs]:
+
+| variant | makespan (s) | cost ($) | budget overrun ($) | success rate | faster / slower / tied DAGs |
+|---|---|---|---|---|---|
+| ortools-rolling-paidref | -1.4 [-4.0, 1.6] | 0.0003 [0.0001, 0.0006] | 0.0001 [0.0000, 0.0002] | -0.000 [-0.001, 0.000] | 31 / 12 / 37 |
+| ortools-rolling-priced | -15.2 [-23.2, -8.5] | 0.0005 [0.0003, 0.0007] | 0.0004 [0.0003, 0.0006] | 0.003 [0.000, 0.009] | 36 / 4 / 40 |
+| ortools-static | -21.2 [-31.0, -12.5] | 0.0009 [-0.0005, 0.0024] | 0.0010 [0.0003, 0.0017] | -0.010 [-0.021, 0.000] | 54 / 17 / 9 |
+
+On these seeds `ortools-rolling` averages 130.8 s and $0.0967 per run.
+
+- The cost-reference fix did not replicate. Its -10.3 s on seeds 0-19 shrank to -1.4 s, with a CI that
+  includes zero. It failed the pre-registered rule, so it stays an ablation and the default is
+  unchanged. Judged on seeds 0-19 alone, it would have shipped.
+- Pricing the overspend did replicate. It wins back 15.2 of static's 21.2 s, about 72%, for 0.04 cents
+  more overspend per run, and it is faster on 36 DAGs and slower on 4. It differs from `ortools-rolling`
+  only in solves whose budget can no longer be met, so that is where the time was being lost. v0.1 had
+  only a correlation; this is the direct test, and it supports the budget explanation.
+- `ortools-rolling-priced` is opt-in because it spends more by design. Whether 15 s is worth $0.0004 is
+  the user's call, not the planner's.
+- Static stays fastest, but on these seeds it also overspends most and completes about 1 point fewer
+  tasks.
+- One v0.1 conclusion did not hold up. On these seeds, dropping the risk term costs 1.0 point of success
+  rate (CI [0.3, 1.9]); on seeds 0-19 the two were tied.
+
+The main comparison replicates on the fresh seeds. HEFT is 142.4 s slower (CI [117.6, 168.0]) and
+$0.013 dearer per run, and slower on 78 of 80 DAGs. `neuro-orch report results/benchmark-2000.json`
+prints the full tables.
+
+A caveat on `cost_ref="paid"`: when budget and deadline are both infeasible, it also changes how the
+lexicographic solve weighs one against the other. The benchmark DAGs have no deadlines, so the results
+above are not affected.
 
 ### Solver overhead
 
@@ -190,12 +255,17 @@ improve a number:
 
 The ablations and the budget-relaxation analysis were added before the final run.
 
+v0.2 followed the same split. The penalty grid was swept on seeds 1000-1019 only, the selection rule was
+committed before the sweep, and seeds 2000-2079 ran once, after the rule was fixed. Seeds 0-19 were
+re-run only to add the v0.2 ablations; the v0.1 strategy rows came out byte-identical.
+
 ### Reproduce
 
 ```bash
 uv sync
 uv run neuro-orch benchmark --seed 0      # about 4 minutes on a laptop, including the ablations
 cmp results/benchmark-0.json <(git show HEAD:results/benchmark-0.json)
+uv run neuro-orch benchmark --seed 2000 --n 80   # the v0.2 confirmation, about 16 minutes
 ```
 
 Verified on Windows 11 with Python 3.14 and ortools 9.15.6755: `benchmark-0.json` is byte-identical
@@ -266,7 +336,8 @@ result is checked against the schema, cycles, known skills and size, with one re
 - Infeasibility: if the budget or deadline cannot be met, a second, lexicographic solve runs: first
   minimize the slack (each slack scaled to its own unit), then fix it and optimize the objective. The
   families with slack above zero are reported as the bottleneck. CP-SAT's assumption cores came back
-  non-minimal in testing, so they are not used.
+  non-minimal in testing, so they are not used. With `SolverConfig(overspend_penalty=λ)` the slack is
+  priced into one solve instead ([v0.2](#v02-what-the-budget-costs-in-time)).
 
 ### The rolling horizon
 
@@ -354,7 +425,7 @@ examples/          API quickstart, a recorded LLM-planner run, a recorded live r
 results/           published benchmark JSON and the demo recording
 ```
 
-Development: `uv run pytest` (209 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
+Development: `uv run pytest` (220 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
 
 ## Limitations
 
@@ -368,9 +439,9 @@ Development: `uv run pytest` (209 tests, 96% coverage), `uv run ruff check .`, `
 - `--planner llm` has run live once, recorded in [`examples/llm_plan_example/`](examples/llm_plan_example)
   with the goal, the validated 13-task DAG and the event log of its mock execution. Live execution has
   one recorded run ([above](#a-live-run)); real-API behaviour beyond that is covered by mocked tests.
-- Rolling re-planning loses to solving once when the budget binds ([ablations](#ablations-what-re-planning-buys)).
-  A fix is not part of this release: it would need to be designed on the tuning seeds and confirmed on a
-  fresh seed block.
+- Rolling re-planning still loses to solving once when the budget binds. Pricing the overspend closes
+  most of the gap by spending a little more ([v0.2](#v02-what-the-budget-costs-in-time)). With the
+  default settings the planner stays closer to the budget and is slower.
 - CI passes on Ubuntu and Windows with Python 3.13 and 3.14, including the cross-process
   reproducibility test. The published `benchmark-0.json` itself was produced and byte-checked on
   Windows only; whether Linux reproduces the same bytes has not been compared.
