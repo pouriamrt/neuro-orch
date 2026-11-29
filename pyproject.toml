@@ -83,6 +83,5 @@ branch = true
 source = ["neuro_orch"]
 
 [tool.coverage.report]
-# raised to 80 in Task 22 once every module exists
-fail_under = 0
+fail_under = 80
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

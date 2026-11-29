@@ -1,18 +1,201 @@
 # neuro-orch
 
-Deterministic **CP-SAT** (Google OR-Tools) rolling-horizon scheduler that assigns the tasks of an LLM workflow
-DAG to a fleet of heterogeneous agents. It respects skills, context windows, concurrency, provider TPM/RPM
-limits and a dollar budget. It re-solves when stochastic reality drifts from the plan.
+A deterministic CP-SAT scheduler (Google OR-Tools) for multi-agent LLM workflows. You give it a DAG of
+tasks and a fleet of models with different skills, prices, context windows, speeds and reliabilities.
+It decides which model runs each task and when. It respects provider TPM/RPM limits, per-model
+concurrency and a dollar budget. LLM runs never go exactly to plan: token counts drift, calls fail and
+tasks spawn follow-up work. When that happens it re-solves the remaining work, warm-started from the last
+plan, while running tasks stay pinned.
 
-> Status: under construction. A benchmark, a demo recording and a reproduction guide will land here.
+The split is neuro-symbolic. LLM agents do the work, and an optional LLM planner can turn a goal into
+a DAG. A constraint model decides who runs what, and when.
 
-## Quickstart
+## Results
+
+Each strategy ran 20 random DAGs (15 to 40 tasks), each with 3 random realizations, for 60 runs per
+strategy. Every strategy faces the same realized token counts, failures and spawned tasks (common random
+numbers), so the comparison is paired. The fleet has rate limits, concurrency caps and a budget, all
+tight enough to bind.
+
+| strategy | makespan (s) | cost ($) | 429s | OOMs | budget violations | success rate |
+|---|---|---|---|---|---|---|
+| **ortools-rolling** | 117.6 | 0.0795 | 1.23 | 0.03 | 0.37 | 0.975 |
+| greedy-cheapest | 161.1 | 0.0794 | 9.73 | 0.05 | 0.38 | 0.965 |
+| greedy-heft | 142.0 | 0.0842 | 1.20 | 0.03 | 0.57 | 0.975 |
+| llm-router-mock | 464.9 | 0.7158 | 54.13 | 0.00 | 1.00 | 1.000 |
+
+Paired difference (baseline minus ortools-rolling), mean [95% bootstrap CI]. Positive means the baseline
+is higher:
+
+| baseline | makespan (s) | cost ($) | 429s | OOMs | budget violations | success rate |
+|---|---|---|---|---|---|---|
+| greedy-cheapest | 43.5 [20.9, 68.0] | -0.0000 [-0.0031, 0.0028] | 8.50 [5.65, 11.68] | 0.02 [-0.03, 0.07] | 0.02 [-0.08, 0.12] | -0.010 [-0.031, 0.002] |
+| greedy-heft | 24.4 [8.5, 41.4] | 0.0047 [0.0029, 0.0067] | -0.03 [-0.43, 0.38] | 0.00 [-0.05, 0.05] | 0.20 [0.10, 0.32] | -0.000 [-0.002, 0.001] |
+| llm-router-mock | 347.3 [318.6, 378.2] | 0.6363 [0.5864, 0.6871] | 52.90 [47.23, 58.88] | -0.03 [-0.08, 0.00] | 0.63 [0.52, 0.75] | 0.025 [0.004, 0.056] |
+
+`neuro-orch report results/benchmark-0.json` generates both tables. The raw per-run numbers are in
+[`results/benchmark-0.json`](results/benchmark-0.json).
+
+How to read them:
+
+- `greedy-heft` is the strongest baseline. It ranks tasks by upward rank, picks the agent that finishes
+  earliest, and respects concurrency, the same rate-window shadow and a budget reserve. CP-SAT finishes
+  17% sooner and costs 5.6% less, and both confidence intervals exclude zero. It also breaks the budget
+  on 20 fewer runs out of 100. 429s, OOMs and success rate are statistically tied.
+- Against `greedy-cheapest`, cost and success rate are tied. CP-SAT is 43.5 s faster and takes 8.5
+  fewer 429s per run, because greedy-cheapest ignores rate windows.
+- `llm-router-mock` has the best success rate: 1.000 against 0.975 (CI [0.004, 0.056]). It always sends
+  a task to its most reliable model. That costs 9× as much, takes 4× as long, and draws 54 429s per
+  run, because it ignores capacity.
+- CP-SAT re-solves about 20 times per run, with a median solve time of 23 ms and a p95 of 129 ms.
+  Solver wall time goes in [`results/timing-0.json`](results/timing-0.json) and is not charged to the
+  simulated clock.
+
+### What was tuned, and on which seeds
+
+The benchmark fleet, the budget rule (1.25× the cheapest paid assignment) and the objective weights were
+tuned only on DAG seeds 1000-1019. The tables use seeds 0-19, which were not used for tuning.
+
+The objective weights moved from `(0.5, 0.3, 0.2)` to `(0.45, 0.45, 0.1)` for makespan, cost and risk.
+Each term is normalized by its lower bound, and with the old weights the risk term dominated and pushed
+plans toward expensive, slow agents.
+
+One bug was fixed after the first reporting run, which logged 3 failed re-solves out of 1,204 on seeds
+0-19. A task backing off after a 429 was pinned to its agent while that slot had already gone to another
+task, which made the model infeasible. Commit `6990488` fixes it and adds a regression test. The numbers
+above are from the rerun after that fix, and nothing was tuned between the two runs.
+
+### Reproduce
 
 ```bash
 uv sync
-uv run pytest
+uv run neuro-orch benchmark --seed 0      # about 80 s on a laptop
+cmp results/benchmark-0.json <(git show HEAD:results/benchmark-0.json)
 ```
+
+`benchmark-0.json` is byte-identical across reruns and across interpreter hash seeds; the test
+`tests/integration/test_end_to_end.py` checks this. Two things make it hold. CP-SAT runs with one worker
+and a deterministic-time budget, because the 8-worker portfolio returns different optimal plans run to
+run. Every random draw is seeded from `blake2b`, never from `hash()`.
+
+## Demo
+
+[`results/demo.cast`](results/demo.cast) is a replay of one benchmark-fleet run (DAG seed 3, environment seed 7) in the terminal
+dashboard. It shows the agent timeline, DAG state, solver time per re-solve and the running cost.
+
+```bash
+asciinema play results/demo.cast          # or turn it into a GIF: agg results/demo.cast demo.gif
+uv run neuro-orch replay results/runs/demo.jsonl --speed 30   # after `neuro-orch run` (below)
+```
+
+## Install and use
+
+Requires Python 3.13+ and [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+uv run neuro-orch run --template research_report             # plan + execute against the mock env
+uv run neuro-orch run --random-seed 3 --fleet benchmark --seed 7 --log results/runs/demo.jsonl
+uv run neuro-orch replay results/runs/demo.jsonl              # live dashboard from the event log
+uv run neuro-orch benchmark --seed 1000 --n 5                 # quick comparison on tuning seeds
+uv run python examples/quickstart.py                          # the Python API in 40 lines
+```
+
+Running against real models with `--runner litellm` needs `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`;
+the CLI checks for them before making any call. `--planner llm --goal "..."` asks a model to break a goal
+down into a DAG. The result is checked against the schema, cycles and known skills, with one retry on
+failure.
+
+## How it works
+
+### The CP-SAT model
+
+[`src/neuro_orch/scheduling/`](src/neuro_orch/scheduling) builds one model per (re-)solve:
+
+- Assignment: Each (task, agent) pair that passes the pre-solve filter gets a boolean `x[t,a]` and an
+  optional interval. The filter checks skills, `max_context ≥ 1.2 × estimated tokens`, minimum
+  reliability, and that the task's tokens fit inside the provider's TPM. All of a task's intervals share
+  its start and end variables, and `ExactlyOne(x[t,·])` holds.
+- Precedence: `start[j] ≥ end[i]` for every dependency. Finished and running dependencies enter as
+  constants.
+- Concurrency: one `AddCumulative` per agent, capacity `max_concurrent`. Running tasks are fixed
+  intervals.
+- Rate limits: Providers meter tokens when a request is made. So every pair also gets a 60-second
+  "window" interval `[start, start+60)` sharing the same presence literal. Two `AddCumulative` calls per
+  provider, one for tokens (capacity TPM) and one for requests (capacity RPM), encode the sliding window
+  exactly, so no time buckets are needed. Requests sent in the last 60 s carry into each re-solve as fixed
+  windows.
+- Budget: `Σ cost[t,a]·x[t,a] ≤ remaining budget`, in integer micro-dollars. The estimated cost of
+  work already running is reserved first.
+- Objective: a weighted sum of makespan, cost and risk, where risk is
+  `Σ (1 - reliability)·priority·x`. Each term is divided by its lower bound so the weights mean what they
+  say.
+- Infeasibility: if the budget or deadline cannot be met, a second, lexicographic solve runs: first
+  minimize the slack (each slack scaled to its own unit), then fix it and optimize the objective. The
+  families with slack above zero are reported as the bottleneck. CP-SAT's assumption cores came back
+  non-minimal in testing, so they are not used.
+
+### The rolling horizon
+
+[`src/neuro_orch/execution/engine.py`](src/neuro_orch/execution/engine.py) is a discrete-event async
+loop. In mock mode it runs on a virtual clock, so a 40-task workflow finishes in milliseconds. With the
+LiteLLM runner it awaits real calls. The `ortools-rolling` strategy dispatches by the plan, gated by a
+shadow copy of each provider's rate window. It re-solves when one of these happens:
+
+- a task's duration misses the plan by more than 25%
+- an attempt fails
+- a research task spawns fact-check subtasks
+
+Running tasks stay pinned and the previous plan is the warm-start hint. On a 429, a task backs off
+exponentially with deterministic jitter and keeps its attempt number, so its random draw stays paired
+across strategies. After 12 back-offs in a row, the next 429 counts as a failed attempt.
+
+### The mock environment
+
+[`MockEnvironment`](src/neuro_orch/execution/runners/mock.py) is the ground truth every strategy is
+scored against:
+
+- realized tokens are log-normal around the estimates (σ = 0.35)
+- latency jitters
+- a task fails with probability `1 - reliability`
+- an over-context request is an OOM
+- a request that the provider's real window or the agent's concurrency can't admit gets a 429
+- a research task spawns 2 fact-check children with probability 0.3
+
+Draws are keyed on `(seed, task, attempt)`, never on the agent or the strategy.
+
+## Project layout
+
+```
+src/neuro_orch/
+├── core/          domain models (tasks, agents, plans, events) and runtime state
+├── scheduling/    the CP-SAT model: request, eligibility, builder, solver
+├── execution/     discrete-event engine and runners (mock, LiteLLM)
+├── planning/      templates, seeded random DAGs, LLM decomposition
+├── strategies/    ortools-rolling and the three baselines
+├── benchmark/     metrics, driver, reports
+├── presets/       default and benchmark fleets
+└── interface/     CLI and replay dashboard
+tests/
+├── unit/          one folder per package
+└── integration/   end-to-end and cross-process reproducibility
+examples/          runnable API example
+results/           published benchmark JSON and the demo recording
+```
+
+Development: `uv run pytest` (154 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
+
+## Limitations
+
+- The benchmark runs against a simulator, not real APIs. The simulator follows the model's rules (request-
+  time metering, concurrency, per-attempt failures), and that helps a planner which models those same
+  rules. The noise is real, though: realized tokens drift from the plan, so CP-SAT still takes 429s.
+- The fleet numbers and prices are illustrative, as of 2026-11, and editable in
+  [`presets/fleets.py`](src/neuro_orch/presets/fleets.py).
+- The budget only covers the tasks known at the start. Spawned fact-check tasks cost extra, which is one
+  reason every strategy overruns the budget on some runs.
+- No recorded run of the LLM planner is published yet, because it needs an API key.
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
