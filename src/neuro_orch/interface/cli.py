@@ -34,7 +34,7 @@ from neuro_orch.execution.runners import (
 )
 from neuro_orch.interface.dashboard import load_events, replay, write_events
 from neuro_orch.planning import llm_plan, random_workflow, template
-from neuro_orch.presets.fleets import benchmark_fleet, default_fleet
+from neuro_orch.presets.fleets import benchmark_fleet, cloud_fleet, default_fleet
 from neuro_orch.strategies import STRATEGIES
 
 app = typer.Typer(name="neuro-orch", no_args_is_help=True, add_completion=False)
@@ -58,6 +58,14 @@ class RunnerKind(StrEnum):
 class FleetKind(StrEnum):
     default = "default"
     benchmark = "benchmark"
+    cloud = "cloud"  # no local models: live runs without Ollama/GPU
+
+
+_FLEETS = {
+    FleetKind.default: default_fleet,
+    FleetKind.benchmark: benchmark_fleet,
+    FleetKind.cloud: cloud_fleet,
+}
 
 
 @app.callback()
@@ -127,7 +135,7 @@ def run(
     try:
         if strategy not in STRATEGIES:
             raise NeuroOrchError(f"unknown strategy {strategy!r}; valid: {', '.join(STRATEGIES)}")
-        fleet = benchmark_fleet() if fleet_kind is FleetKind.benchmark else default_fleet()
+        fleet = _FLEETS[fleet_kind]()
         wf = _workflow(template_name, random_seed, planner, goal)
         if budget is not None:
             wf = wf.model_copy(update={"budget_usd": budget})

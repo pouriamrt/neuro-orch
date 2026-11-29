@@ -113,3 +113,12 @@ def benchmark_fleet() -> Fleet:
         a.model_copy(update={"max_concurrent": _BENCH_CONC[a.id]}) for a in _DEFAULT_AGENTS
     )
     return Fleet(agents=agents, providers=_providers(_BENCH_LIMITS))
+
+
+def cloud_fleet() -> Fleet:
+    """The default fleet without local models: for live runs on machines with no Ollama/GPU."""
+    agents = tuple(a for a in _DEFAULT_AGENTS if a.provider != "local")
+    used = {a.provider for a in agents}
+    return Fleet(
+        agents=agents, providers=_providers({k: v for k, v in _DEFAULT_LIMITS.items() if k in used})
+    )

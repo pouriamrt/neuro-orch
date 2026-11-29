@@ -106,7 +106,8 @@ uv run python examples/quickstart.py                          # the Python API i
 
 Running against real models with `--runner litellm` needs the key of every provider in the fleet. The
 default fleet needs both `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and its `ollama/llama3` agent needs a
-local Ollama server. The CLI checks the keys before making any call. `--planner llm --goal "..."` asks a model to break a goal
+local Ollama server. `--fleet cloud` drops the local agent for machines without Ollama or a GPU.
+The CLI checks the keys before making any call. `--planner llm --goal "..."` asks a model to break a goal
 down into a DAG. The result is checked against the schema, cycles and known skills, with one retry on
 failure.
 
@@ -187,7 +188,7 @@ examples/          runnable API example
 results/           published benchmark JSON and the demo recording
 ```
 
-Development: `uv run pytest` (163 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
+Development: `uv run pytest` (166 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
 
 ## Limitations
 

@@ -164,3 +164,23 @@ def test_llm_planner_sdk_error_is_friendly(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("ANTHROPIC_API_KEY", "bad")
     result = runner.invoke(cli.app, ["run", "--planner", "llm", "--goal", "x"])
     assert result.exit_code == 2 and "401" in result.output and "Traceback" not in result.output
+
+
+def test_cloud_fleet_mock_run_uses_no_local_agent(tmp_path: Path) -> None:
+    log = tmp_path / "cloud.jsonl"
+    args = ["run", "--template", "research_report", "--fleet", "cloud", "--log", str(log)]
+    assert runner.invoke(cli.app, args).exit_code == 0
+    agents = {
+        json.loads(line).get("agent") for line in log.read_text(encoding="utf-8").splitlines()
+    }
+    assert "llama-local" not in agents
+
+
+def test_cloud_fleet_litellm_preflight_needs_only_cloud_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    args = ["run", "--template", "research_report", "--fleet", "cloud", "--runner", "litellm"]
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 2 and "OPENAI_API_KEY" in result.output
