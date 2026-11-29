@@ -42,7 +42,7 @@ def thinking_params(model: str) -> dict[str, object]:
 
 
 MIN_MAX_TOKENS = 256
-MAX_TOKENS_MARGIN = 2.0
+MAX_TOKENS_MARGIN = 3.0  # live runs wrote 1.5-2x their token estimate; never cut a step short
 
 
 def _clip(text: str, limit: int) -> str:

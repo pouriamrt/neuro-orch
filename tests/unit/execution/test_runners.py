@@ -94,7 +94,7 @@ async def test_maps_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     r = await LiteLLMRunner().run(t, a, 0, 0.0)
     assert (r.status, r.tokens_in, r.tokens_out) == (RunStatus.OK, 11, 7)
     assert calls["model"] == "mock/a"
-    assert calls["max_tokens"] == 256  # floor: 2 x 50 estimated output is below the minimum
+    assert calls["max_tokens"] == 256  # floor: 3 x 50 estimated output is below the minimum
 
 
 async def test_maps_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -266,4 +266,4 @@ async def test_reasoning_tokens_recorded_and_opus_gets_headroom(
     opus = mk_agent("o", provider="anthropic").model_copy(update={"model": "claude-opus-5-5"})
     res = await LiteLLMRunner().run(mk_task("t", est_out=500), opus, 0, 0.0)
     assert res.reasoning_tokens == 40
-    assert sent["max_tokens"] == 2 * 500 + 1024  # thinking cannot be disabled on Opus 5.5
+    assert sent["max_tokens"] == 3 * 500 + 1024  # thinking cannot be disabled on Opus 5.5
