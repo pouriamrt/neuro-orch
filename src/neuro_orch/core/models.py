@@ -213,6 +213,7 @@ class RunResult(_Frozen):
     duration_s: float = Field(ge=0.0)
     status: RunStatus
     spawned: tuple[TaskNode, ...] = ()
+    output: str | None = None  # generated text (real runners); None in simulation
 
 
 class Assignment(_Frozen):

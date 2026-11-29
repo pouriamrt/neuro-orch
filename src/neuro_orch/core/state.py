@@ -121,6 +121,7 @@ class EngineState:
     status: dict[str, TaskStatus]
     running: dict[str, RunningTask] = field(default_factory=dict)
     finished_end: dict[str, float] = field(default_factory=dict)
+    outputs: dict[str, str] = field(default_factory=dict)  # finished task -> generated text
     attempts: dict[str, int] = field(default_factory=dict)
     spent_micro: int = 0
     budget_micro: int | None = None

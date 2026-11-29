@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+from collections.abc import Mapping
 
 from neuro_orch.core.models import (
     AgentProfile,
@@ -114,5 +115,13 @@ class MockStochasticRunner(BaseAgentRunner):
     def __init__(self, env: MockEnvironment) -> None:
         self.env = env
 
-    async def run(self, task: TaskNode, agent: AgentProfile, attempt: int, now: float) -> RunResult:
+    async def run(
+        self,
+        task: TaskNode,
+        agent: AgentProfile,
+        attempt: int,
+        now: float,
+        *,
+        context: Mapping[str, str] | None = None,  # unused: the simulator generates no text
+    ) -> RunResult:
         return self.env.request(task, agent, attempt, now)

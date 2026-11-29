@@ -62,6 +62,7 @@ class _Attempt:
     agent: AgentProfile
     attempt: int
     start: float
+    context: dict[str, str] = field(default_factory=dict)
 
 
 def _realized_cost_micro(agent: AgentProfile, result: RunResult) -> int:
@@ -147,9 +148,11 @@ class _Engine:
             task.id, agent.id, now, attempt, now + agent.est_duration_s(task)
         )
         self.emit(self.ev(EventType.START, task=task.id, agent=agent.id, data={"attempt": attempt}))
-        run = _Attempt(task, agent, attempt, now)
+        # Parents' generated text, so real backends build on upstream work (sorted: deterministic).
+        context = {d: s.outputs[d] for d in sorted(task.deps) if d in s.outputs}
+        run = _Attempt(task, agent, attempt, now, context)
         if self.clock.virtual:
-            result = await self.runner.run(task, agent, attempt, now)
+            result = await self.runner.run(task, agent, attempt, now, context=context)
             self.push(now + result.duration_s, "complete", run, result)
         else:
             self.inflight[asyncio.create_task(self.guarded(run))] = run
@@ -158,7 +161,9 @@ class _Engine:
         """Real backends can raise (network, SDK bugs); treat that as a failed attempt."""
         t0 = self.clock.now()
         try:
-            return await self.runner.run(run.task, run.agent, run.attempt, run.start)
+            return await self.runner.run(
+                run.task, run.agent, run.attempt, run.start, context=run.context
+            )
         except Exception as exc:  # any backend error counts as one failed attempt
             self.errors[run.task.id] = f"{type(exc).__name__}: {exc}"
             duration = self.clock.now() - t0
@@ -245,10 +250,11 @@ class _Engine:
         s.status[tid] = TaskStatus.DONE
         s.finished_end[tid] = s.now
         self.backoffs.pop(tid, None)
-        duration = s.now - run.start
-        self.emit(
-            self.ev(EventType.FINISH, **common, data={"attempt": run.attempt, "duration": duration})
-        )
+        data: dict[str, object] = {"attempt": run.attempt, "duration": s.now - run.start}
+        if result.output is not None:
+            s.outputs[tid] = result.output
+            data["output"] = result.output  # only real runs produce text; simulated logs unchanged
+        self.emit(self.ev(EventType.FINISH, **common, data=data))
         if result.spawned:
             s.workflow = s.workflow.with_spawned(tid, result.spawned)
             for child in result.spawned:

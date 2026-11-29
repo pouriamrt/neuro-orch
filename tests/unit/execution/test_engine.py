@@ -245,7 +245,7 @@ def test_same_instant_completions_handled_before_dispatch() -> None:
 def test_real_mode_runner_exception_becomes_failure() -> None:
     class Boom(BaseAgentRunner):
         async def run(
-            self, task: TaskNode, agent: AgentProfile, attempt: int, now: float
+            self, task: TaskNode, agent: AgentProfile, attempt: int, now: float, **_: object
         ) -> RunResult:
             raise RuntimeError("provider exploded")
 
@@ -266,3 +266,25 @@ def test_endless_429s_become_a_failed_attempt() -> None:
     assert len(fails) == 3  # each attempt gives up after the cap, then the task fails for good
     assert "consecutive 429s" in fails[0].data["error"]
     assert fails[-1].data["final"] is True
+
+
+def _echo(t: TaskNode, a: AgentProfile, attempt: int, n: int) -> RunResult | None:
+    return RunResult(
+        tokens_in=1, tokens_out=1, duration_s=1.0, status=RunStatus.OK, output=f"out-{t.id}"
+    )
+
+
+def test_child_receives_parent_outputs_as_context() -> None:
+    runner = ScriptedRunner(_echo)
+    wf = Workflow(id="w", tasks=(mk_task("a"), mk_task("b"), mk_task("c", deps=("a", "b"))))
+    events = _run(wf, runner=runner)
+    assert runner.contexts["a"] == {}
+    assert runner.contexts["c"] == {"a": "out-a", "b": "out-b"}
+    finish = {e.task: e for e in _of(events, EventType.FINISH)}
+    assert finish["c"].data["output"] == "out-c"
+
+
+def test_runs_without_output_log_no_output_field() -> None:
+    # The mock environment produces no text; benchmark logs and JSON must stay byte-identical.
+    events = _run(_chain())
+    assert all("output" not in e.data for e in _of(events, EventType.FINISH))

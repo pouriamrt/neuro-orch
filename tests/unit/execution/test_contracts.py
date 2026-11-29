@@ -25,7 +25,9 @@ class _FakeStrategy:
 
 
 class _FakeRunner(BaseAgentRunner):
-    async def run(self, task: TaskNode, agent: AgentProfile, attempt: int, now: float) -> RunResult:
+    async def run(
+        self, task: TaskNode, agent: AgentProfile, attempt: int, now: float, **_: object
+    ) -> RunResult:
         return RunResult(tokens_in=1, tokens_out=1, duration_s=1.0, status=RunStatus.OK)
 
 

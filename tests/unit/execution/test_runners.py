@@ -154,3 +154,53 @@ def test_litellm_preflight_names_missing_keys(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(NeuroOrchError, match="ANTHROPIC_API_KEY") as exc:
         LiteLLMRunner.preflight(fleet)
     assert "OPENAI" not in str(exc.value)
+
+
+class _Msg:
+    content = "the generated text"
+
+
+class _Choice:
+    message = _Msg()
+
+
+class _RespWithText(_Resp):
+    choices = (_Choice(),)
+
+
+async def test_prompt_carries_parent_outputs_and_target_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: dict[str, object] = {}
+
+    async def fake(**kw: object) -> _RespWithText:
+        sent.update(kw)
+        return _RespWithText()
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    task = mk_task("draft", deps=("research",), est_out=800)
+    res = await LiteLLMRunner().run(
+        task, mk_agent("a", provider="anthropic"), 0, 0.0, context={"research": "LFP is cheap."}
+    )
+    prompt = sent["messages"][0]["content"]  # type: ignore[index]
+    assert "LFP is cheap." in prompt and "research" in prompt
+    assert "600 words" in prompt  # 800 tokens ~ 600 words
+    assert res.output == "the generated text"
+
+
+async def test_long_parent_output_is_truncated(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: dict[str, object] = {}
+
+    async def fake(**kw: object) -> _RespWithText:
+        sent.update(kw)
+        return _RespWithText()
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    huge = "x" * 50_000
+    await LiteLLMRunner().run(
+        mk_task("t", deps=("p",)), mk_agent("a", provider="anthropic"), 0, 0.0, context={"p": huge}
+    )
+    prompt = sent["messages"][0]["content"]  # type: ignore[index]
+    assert len(prompt) < 20_000 and "[truncated]" in prompt

@@ -1,7 +1,7 @@
 """Test doubles shared across suites: a scripted runner and a first-fit strategy."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from neuro_orch.core.models import (
     AgentProfile,
@@ -46,10 +46,20 @@ class ScriptedRunner(BaseAgentRunner):
         self.script = script
         self.sleep_s = sleep_s
         self.calls: list[tuple[str, int, float]] = []
+        self.contexts: dict[str, dict[str, str]] = {}
         self._n: dict[str, int] = {}
 
-    async def run(self, task: TaskNode, agent: AgentProfile, attempt: int, now: float) -> RunResult:
+    async def run(
+        self,
+        task: TaskNode,
+        agent: AgentProfile,
+        attempt: int,
+        now: float,
+        *,
+        context: Mapping[str, str] | None = None,
+    ) -> RunResult:
         self.calls.append((task.id, attempt, now))
+        self.contexts[task.id] = dict(context or {})
         n = self._n[task.id] = self._n.get(task.id, -1) + 1
         if self.sleep_s:
             await asyncio.sleep(self.sleep_s)
