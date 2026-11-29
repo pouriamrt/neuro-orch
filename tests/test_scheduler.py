@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 from factories import mk_agent, mk_fleet, mk_task
 
-from neuro_orch.models import Assignment, NoEligibleAgent, Plan, TaskNode
+from neuro_orch.models import Assignment, Fleet, NoEligibleAgent, Plan, TaskNode
 from neuro_orch.scheduler import ScheduleRequest, SolverConfig, eligible_agents, solve
 
 MAKESPAN_ONLY = SolverConfig(weights=(1.0, 0.0, 0.0))
@@ -168,3 +168,39 @@ def test_empty_request() -> None:
     p = solve(ScheduleRequest(tasks=(), fleet=mk_fleet(mk_agent("A")), now=7))
     assert p.assignments == {}
     assert p.makespan == 7
+
+
+def _two_agents_one_provider(tpm: int = 10**9, rpm: int = 10**6) -> Fleet:
+    return mk_fleet(mk_agent("A"), mk_agent("B"), mk_agent("C"), tpm=tpm, rpm=rpm)
+
+
+def test_tpm_window_spaces_requests() -> None:
+    tasks = (mk_task("a", est_in=300, est_out=300), mk_task("b", est_in=300, est_out=300))
+    p = solve(ScheduleRequest(tasks=tasks, fleet=_two_agents_one_provider(tpm=1000)))
+    assert abs(p.assignments["a"].start - p.assignments["b"].start) >= 60
+
+
+def test_rpm_window() -> None:
+    tasks = tuple(mk_task(f"t{i}", est_in=1, est_out=1) for i in range(3))
+    p = solve(ScheduleRequest(tasks=tasks, fleet=_two_agents_one_provider(rpm=2)))
+    starts = sorted(a.start for a in p.assignments.values())
+    assert starts[2] - starts[0] >= 60
+
+
+def test_carried_window_delays_start() -> None:
+    req = ScheduleRequest(
+        tasks=(mk_task("t", est_in=300, est_out=300),),
+        fleet=_two_agents_one_provider(tpm=1000),
+        now=100,
+        carried={"p": ((70, 600),)},
+    )
+    assert solve(req).assignments["t"].start >= 130
+
+
+def test_task_over_tpm_ineligible() -> None:
+    req = ScheduleRequest(
+        tasks=(mk_task("t", est_in=300, est_out=300),), fleet=_two_agents_one_provider(tpm=500)
+    )
+    with pytest.raises(NoEligibleAgent) as exc:
+        solve(req)
+    assert any("tpm" in r for r in exc.value.reasons)

@@ -27,6 +27,7 @@ from neuro_orch.models import (
 log = logging.getLogger(__name__)
 
 RISK_SCALE = 10_000
+WINDOW_S = 60  # provider rate-limit window, integer seconds
 OBJECTIVE_SCALE = 1_000_000_000
 
 
@@ -52,6 +53,8 @@ class ScheduleRequest:
     now: int = 0
     finished_end: Mapping[str, int] = field(default_factory=dict)
     pinned: Mapping[str, Assignment] = field(default_factory=dict)
+    # provider -> (start, tokens) of requests already sent, incl. running tasks' (window carry-over)
+    carried: Mapping[str, tuple[tuple[int, int], ...]] = field(default_factory=dict)
     budget_micro: int | None = None
     deadline_s: int | None = None
     hint: Plan | None = None
@@ -72,6 +75,9 @@ def eligibility_reasons(
         reasons.append(
             f"{agent.id}: reliability {agent.rel_for(task):.2f} < {task.min_reliability}"
         )
+    tpm = fleet.providers[agent.provider].tpm
+    if task.est_tokens > tpm:
+        reasons.append(f"{agent.id}: {task.est_tokens} tokens > provider tpm {tpm}")
     return tuple(reasons)
 
 
@@ -103,6 +109,7 @@ class _Builder:
         self.req, self.cfg = req, cfg
         self.m = cp_model.CpModel()
         self.tasks = sorted(req.tasks, key=lambda t: t.id)
+        self.task_tokens = {t.id: t.est_tokens for t in self.tasks}
         self.eligible = self._check_eligibility()
         self.horizon = self._horizon()
         self.start: dict[str, cp_model.IntVar] = {}
@@ -127,15 +134,50 @@ class _Builder:
         return out
 
     def _horizon(self) -> int:
-        base = max([self.req.now, *(a.end for a in self.req.pinned.values())])
-        worst = sum(max(a.est_duration_s(t) for a in self.eligible[t.id]) for t in self.tasks)
-        return base + worst + 1
+        """A safe upper bound: tasks run one after another, each waiting out a full rate window."""
+        base = max(
+            [
+                self.req.now,
+                *(a.end for a in self.req.pinned.values()),
+                *self.req.finished_end.values(),
+            ]
+        )
+        worst = sum(
+            max(WINDOW_S, *(a.est_duration_s(t) for a in self.eligible[t.id])) for t in self.tasks
+        )
+        return base + worst + WINDOW_S + 1
 
     def build(self) -> None:
         self._add_assignment_vars()
         self._add_precedence()
         self._add_capacity()
+        self._add_rate_windows()
         self._add_makespan()
+
+    def _add_rate_windows(self) -> None:
+        """TPM/RPM per provider: each request occupies [start, start + 60) with its token demand.
+
+        Providers meter at request time, so this is an exact sliding-window encoding.
+        """
+        for pid in sorted(self.req.fleet.providers):
+            prov = self.req.fleet.providers[pid]
+            ivs: list[cp_model.IntervalVar] = []
+            tokens: list[int] = []
+            for tid in sorted(self.pairs):
+                for p in self.pairs[tid]:
+                    if p.agent.provider == pid:
+                        ivs.append(
+                            self.m.new_optional_fixed_size_interval_var(
+                                self.start[tid], WINDOW_S, p.x, f"w[{tid},{p.agent.id}]"
+                            )
+                        )
+                        tokens.append(self.task_tokens[tid])
+            for i, (s, k) in enumerate(self.req.carried.get(pid, ())):
+                ivs.append(self.m.new_fixed_size_interval_var(s, WINDOW_S, f"carry[{pid},{i}]"))
+                tokens.append(k)
+            if ivs:
+                self.m.add_cumulative(ivs, tokens, prov.tpm)
+                self.m.add_cumulative(ivs, [1] * len(ivs), prov.rpm)
 
     def _add_assignment_vars(self) -> None:
         now, h = self.req.now, self.horizon
