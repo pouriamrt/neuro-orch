@@ -255,3 +255,14 @@ def test_real_mode_runner_exception_becomes_failure() -> None:
     )
     fails = _of(events, EventType.FAIL)
     assert len(fails) == 3 and "provider exploded" in fails[0].data["error"]
+
+
+def test_endless_429s_become_a_failed_attempt() -> None:
+    def always_429(t: TaskNode, a: AgentProfile, attempt: int, n: int) -> RunResult | None:
+        return RunResult(tokens_in=0, tokens_out=0, duration_s=0.5, status=RunStatus.RATE_LIMITED)
+
+    events = _run(Workflow(id="w", tasks=(mk_task("a"),)), runner=ScriptedRunner(always_429))
+    fails = _of(events, EventType.FAIL)
+    assert len(fails) == 3  # each attempt gives up after the cap, then the task fails for good
+    assert "consecutive 429s" in fails[0].data["error"]
+    assert fails[-1].data["final"] is True

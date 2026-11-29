@@ -17,7 +17,15 @@ class PlanDraft(BaseModel):
     tasks: list[TaskNode]
 
 
+MAX_TASKS = 60
+LLM_TIMEOUT_S = 120.0
+
+
 def _validate(draft: PlanDraft, skills: Sequence[str]) -> Workflow:
+    if not 1 <= len(draft.tasks) <= MAX_TASKS:
+        raise WorkflowValidationError(
+            f"plan must have 1..{MAX_TASKS} tasks, got {len(draft.tasks)}"
+        )
     unknown = sorted({s for t in draft.tasks for s in t.skills} - set(skills))
     if unknown:
         raise WorkflowValidationError(f"unknown skills {unknown}; allowed: {sorted(skills)}")
@@ -37,8 +45,10 @@ async def llm_plan(
     messages = [{"role": "user", "content": prompt}]
     error: Exception | None = None
     for _ in range(2):
-        resp = await litellm.acompletion(model=model, messages=messages, response_format=PlanDraft)
-        content = resp.choices[0].message.content
+        resp = await litellm.acompletion(
+            model=model, messages=messages, response_format=PlanDraft, timeout=LLM_TIMEOUT_S
+        )
+        content = resp.choices[0].message.content or ""
         try:
             return _validate(PlanDraft.model_validate_json(content), skills)
         except (ValidationError, WorkflowValidationError) as exc:

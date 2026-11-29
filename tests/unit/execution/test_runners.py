@@ -26,12 +26,14 @@ def test_crn_independent_of_agent_for_tokens() -> None:
 
 
 def test_rate_limited_consumes_nothing() -> None:
-    a, t = mk_agent("a", rel=1.0), mk_task("t")
-    env = MockEnvironment(1, mk_fleet(a, tpm=1, rpm=10))
-    r = env.request(t, a, 0, 0.0)
+    a = mk_agent("a", rel=1.0)
+    env = MockEnvironment(1, mk_fleet(a, tpm=250, rpm=10), sigma=0.0)  # 200 tokens per task
+    assert env.request(mk_task("t1"), a, 0, 0.0).status is RunStatus.OK
+    r = env.request(mk_task("t2"), a, 0, 0.0)  # 200 + 200 > 250 within the window
     assert r.status is RunStatus.RATE_LIMITED and r.duration_s == 0.5
-    assert env._windows["p"].recent(0.0) == ()
-    assert env._inflight == {}
+    assert (r.tokens_in, r.tokens_out) == (0, 0)
+    assert len(env._windows["p"].recent(0.0)) == 1
+    assert len(env._inflight["a"]) == 1
 
 
 def test_concurrency_429() -> None:
@@ -91,7 +93,8 @@ async def test_maps_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     a, t = mk_agent("a", provider="anthropic"), mk_task("t", est_out=50)
     r = await LiteLLMRunner().run(t, a, 0, 0.0)
     assert (r.status, r.tokens_in, r.tokens_out) == (RunStatus.OK, 11, 7)
-    assert calls["model"] == "mock/a" and calls["max_tokens"] == 50
+    assert calls["model"] == "mock/a"
+    assert calls["max_tokens"] == 256  # floor: 2 x 50 estimated output is below the minimum
 
 
 async def test_maps_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,3 +128,29 @@ async def test_missing_key_message(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(NeuroOrchError, match="OPENAI_API_KEY"):
         await LiteLLMRunner().run(mk_task("t"), mk_agent("a", provider="openai"), 0, 0.0)
+
+
+def test_request_larger_than_tpm_fails_instead_of_429_forever() -> None:
+    # Regression: an always-429 request reused the same draw on every retry and livelocked.
+    agent = mk_agent("A", ctx=10**7)
+    env = MockEnvironment(seed=4, fleet=mk_fleet(agent, tpm=1000), sigma=0.0)
+    res = env.request(mk_task("big", est_in=900, est_out=900), agent, 0, 0.0)
+    assert res.status is RunStatus.FAILED
+    assert (res.tokens_in, res.tokens_out) == (0, 0)
+
+
+def test_rejected_requests_bill_nothing() -> None:
+    agent = mk_agent("A", ctx=50, conc=1)
+    env = MockEnvironment(seed=1, fleet=mk_fleet(agent), sigma=0.0)
+    res = env.request(mk_task("t", est_in=100, est_out=100), agent, 0, 0.0)
+    assert res.status is RunStatus.CONTEXT_OVERFLOW
+    assert (res.tokens_in, res.tokens_out) == (0, 0)
+
+
+def test_litellm_preflight_names_missing_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    fleet = mk_fleet(mk_agent("c", provider="anthropic"), mk_agent("g", provider="openai"))
+    with pytest.raises(NeuroOrchError, match="ANTHROPIC_API_KEY") as exc:
+        LiteLLMRunner.preflight(fleet)
+    assert "OPENAI" not in str(exc.value)

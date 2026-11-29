@@ -39,6 +39,8 @@ MAX_ATTEMPTS = 3
 BACKOFF_BASE_S = 2.0
 BACKOFF_CAP_S = 60.0
 BACKOFF_JITTER = 0.25
+# Backstop: past this many consecutive 429s a task counts one failed attempt (e.g. quota gone).
+MAX_CONSECUTIVE_429 = 12
 _Kind = Literal["complete", "retry", "wake"]
 _TERMINAL = frozenset({TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.SKIPPED})
 
@@ -258,6 +260,13 @@ class _Engine:
     def rate_limited(self, run: _Attempt, common: dict[str, object]) -> None:
         tid = run.task.id
         k = self.backoffs[tid] = self.backoffs.get(tid, -1) + 1
+        if k >= MAX_CONSECUTIVE_429:
+            self.backoffs.pop(tid)
+            self.emit(self.ev(EventType.RATE_LIMITED, **common, data={"gave_up": True}))
+            self.errors[tid] = f"gave up after {MAX_CONSECUTIVE_429} consecutive 429s"
+            failed = RunResult(tokens_in=0, tokens_out=0, duration_s=0.0, status=RunStatus.FAILED)
+            self.fail(run, failed, {**common, "tokens_in": 0, "tokens_out": 0, "cost_micro": 0})
+            return
         delay = min(BACKOFF_CAP_S, BACKOFF_BASE_S * 2**k) * (
             1 + BACKOFF_JITTER * _jitter(self.seed, tid, k)
         )

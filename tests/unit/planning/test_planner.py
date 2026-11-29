@@ -86,3 +86,14 @@ async def test_llm_plan_unknown_skill_rejected(monkeypatch: pytest.MonkeyPatch) 
     _patch(monkeypatch, [bad, bad])
     with pytest.raises(WorkflowValidationError, match="vision"):
         await llm_plan("g")
+
+
+async def test_llm_plan_rejects_empty_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch(monkeypatch, ['{"tasks": []}', '{"tasks": []}'])
+    with pytest.raises(WorkflowValidationError, match=r"1..60"):
+        await llm_plan("nothing")
+
+
+def test_random_workflow_rejects_nonpositive_size() -> None:
+    with pytest.raises(ValueError, match=">= 1"):
+        random_workflow(0, n_tasks=0)

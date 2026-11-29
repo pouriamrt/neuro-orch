@@ -73,14 +73,21 @@ class MockEnvironment:
                 tokens_in=t_in, tokens_out=t_out, duration_s=dur, status=status, spawned=spawned
             )
 
+        def rejected(status: RunStatus, dur: float) -> RunResult:
+            # A provider rejects these before generating anything, so nothing is billed.
+            return RunResult(tokens_in=0, tokens_out=0, duration_s=dur, status=status)
+
         if t_in + t_out > agent.max_context:
-            return result(RunStatus.CONTEXT_OVERFLOW, agent.base_latency_s)
+            return rejected(RunStatus.CONTEXT_OVERFLOW, agent.base_latency_s)
         window = self._windows[agent.provider]
+        if t_in + t_out > window.tpm:
+            # Larger than a whole minute's quota: no backoff can ever admit it.
+            return rejected(RunStatus.FAILED, RATE_LIMIT_S)
         if (
             not window.admits(now, t_in + t_out)
             or self._in_flight(agent.id, now) >= agent.max_concurrent
         ):
-            return result(RunStatus.RATE_LIMITED, RATE_LIMIT_S)
+            return rejected(RunStatus.RATE_LIMITED, RATE_LIMIT_S)
         duration = (agent.base_latency_s + t_out / agent.tokens_per_sec) * jitter
         window.record(now, t_in + t_out)
         self._inflight.setdefault(agent.id, []).append((now, now + duration))

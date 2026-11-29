@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 from collections.abc import Callable
 
 from neuro_orch.core.models import (
     AgentProfile,
+    Fleet,
     NeuroOrchError,
     RunResult,
     RunStatus,
@@ -20,6 +22,8 @@ log = logging.getLogger(__name__)
 
 
 _KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+MIN_MAX_TOKENS = 256
+MAX_TOKENS_MARGIN = 2.0
 
 
 def _default_prompt(task: TaskNode) -> str:
@@ -39,6 +43,15 @@ class LiteLLMRunner(BaseAgentRunner):
         self.timeout_s = timeout_s
         self.prompt_builder = prompt_builder or _default_prompt
 
+    @staticmethod
+    def preflight(fleet: Fleet) -> None:
+        """Fail before the first call: the engine would turn each auth error into retries."""
+        missing = sorted(
+            {v for a in fleet.agents if (v := _KEY_ENV.get(a.provider)) and not os.environ.get(v)}
+        )
+        if missing:
+            raise NeuroOrchError(f"--runner litellm needs {', '.join(missing)} set")
+
     async def run(self, task: TaskNode, agent: AgentProfile, attempt: int, now: float) -> RunResult:
         import litellm.exceptions  # lazy: heavy import, only needed for real runs
 
@@ -50,7 +63,8 @@ class LiteLLMRunner(BaseAgentRunner):
             resp = await litellm.acompletion(
                 model=agent.model,
                 messages=[{"role": "user", "content": self.prompt_builder(task)}],
-                max_tokens=task.est_out,
+                # Headroom over the estimate: thinking counts toward max_tokens on some models.
+                max_tokens=max(MIN_MAX_TOKENS, math.ceil(task.est_out * MAX_TOKENS_MARGIN)),
                 timeout=self.timeout_s,
             )
         except litellm.exceptions.RateLimitError:

@@ -16,6 +16,8 @@ def _loguniform(rng: random.Random, lo: int, hi: int) -> int:
 
 def random_workflow(seed: int, n_tasks: int | None = None) -> Workflow:
     """Layered DAG, fully determined by ``seed`` (blake2b-derived, never ``hash()``)."""
+    if n_tasks is not None and n_tasks < 1:
+        raise ValueError(f"n_tasks must be >= 1, got {n_tasks}")
     digest = hashlib.blake2b(f"planner:{seed}".encode(), digest_size=8).digest()
     rng = random.Random(int.from_bytes(digest))
     n = rng.randint(15, 40) if n_tasks is None else n_tasks
