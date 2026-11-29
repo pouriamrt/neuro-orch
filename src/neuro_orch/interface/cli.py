@@ -111,7 +111,7 @@ def run(
     runner_kind: Annotated[RunnerKind, typer.Option("--runner")] = RunnerKind.mock,
     fleet_kind: Annotated[FleetKind, typer.Option("--fleet")] = FleetKind.default,
     strategy: Annotated[str, typer.Option(help="Scheduling strategy.")] = "ortools-rolling",
-    budget: Annotated[float | None, typer.Option(help="Dollar budget.")] = None,
+    budget: Annotated[float | None, typer.Option(min=0.0, help="Dollar budget.")] = None,
     seed: Annotated[int, typer.Option(help="Environment seed (mock runner).")] = 0,
     log: Annotated[Path | None, typer.Option(help="Event log path (JSONL).")] = None,
 ) -> None:
@@ -133,10 +133,12 @@ def run(
         events = asyncio.run(
             run_workflow(wf, fleet, STRATEGIES[strategy](), backend, clock, seed=seed)
         )
+        out = log or Path("results/runs") / f"run-{wf.id}-{seed}.jsonl"
+        write_events(out, events)
     except NeuroOrchError as exc:
         raise _fail(str(exc)) from None
-    out = log or Path("results/runs") / f"run-{wf.id}-{seed}.jsonl"
-    write_events(out, events)
+    except OSError as exc:
+        raise _fail(f"cannot write event log: {exc}") from None
     console.print(_summary(events, wf.budget_usd))
     console.print(f"event log: {out}")
 
@@ -149,7 +151,10 @@ def replay_cmd(
 ) -> None:
     """Replay a recorded run as a live dashboard."""
     try:
-        replay(load_events(path), speed=speed, record=record)
+        events = load_events(path)
+        if not events:
+            raise NeuroOrchError(f"no events in {path}: is it a neuro-orch event log?")
+        replay(events, speed=speed, record=record)
     except NeuroOrchError as exc:
         raise _fail(str(exc)) from None
 
@@ -157,8 +162,8 @@ def replay_cmd(
 @app.command()
 def benchmark(
     seed: Annotated[int, typer.Option(help="First DAG seed (tune on 1000+, report on 0).")] = 0,
-    n: Annotated[int, typer.Option(help="Number of DAGs.")] = 20,
-    realizations: Annotated[int, typer.Option(help="Realizations per DAG.")] = 3,
+    n: Annotated[int, typer.Option(min=1, help="Number of DAGs.")] = 20,
+    realizations: Annotated[int, typer.Option(min=1, help="Realizations per DAG.")] = 3,
     out: Annotated[Path, typer.Option(help="Results directory.")] = Path("results"),
 ) -> None:
     """Compare every strategy on seeded random DAGs; writes benchmark and timing JSON."""
@@ -185,7 +190,13 @@ def report(
     ],
 ) -> None:
     """Print the benchmark results as markdown tables (for the README)."""
-    typer.echo(markdown_summary(json.loads(path.read_text(encoding="utf-8"))), nl=False)
+    try:
+        summary = markdown_summary(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, KeyError) as exc:
+        raise _fail(
+            f"{path} is not a benchmark results file ({type(exc).__name__}: {exc})"
+        ) from None
+    typer.echo(summary, nl=False)
 
 
 @app.command()

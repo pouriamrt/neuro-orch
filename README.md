@@ -41,7 +41,7 @@ How to read them:
 - `greedy-heft` is the strongest baseline. It ranks tasks by upward rank, picks the agent that finishes
   earliest, and respects concurrency, the same rate-window shadow and a budget reserve. CP-SAT finishes
   17% sooner and costs 5.6% less, and both confidence intervals exclude zero. It also breaks the budget
-  on 20 fewer runs out of 100. 429s, OOMs and success rate are statistically tied.
+  on 12 fewer of the 60 runs. 429s, OOMs and success rate are statistically tied.
 - Against `greedy-cheapest`, cost and success rate are tied. CP-SAT is 43.5 s faster and takes 8.5
   fewer 429s per run, because greedy-cheapest ignores rate windows.
 - `llm-router-mock` has the best success rate: 1.000 against 0.975 (CI [0.004, 0.056]). It always sends
@@ -97,7 +97,7 @@ uv sync
 uv run neuro-orch run --template research_report             # plan + execute against the mock env
 uv run neuro-orch run --random-seed 3 --fleet benchmark --seed 7 --log results/runs/demo.jsonl
 uv run neuro-orch replay results/runs/demo.jsonl              # live dashboard from the event log
-uv run neuro-orch benchmark --seed 1000 --n 5                 # quick comparison on tuning seeds
+uv run neuro-orch benchmark --seed 1000 --n 5 --out results/runs   # quick check on tuning seeds
 uv run python examples/quickstart.py                          # the Python API in 40 lines
 ```
 
@@ -183,7 +183,7 @@ examples/          runnable API example
 results/           published benchmark JSON and the demo recording
 ```
 
-Development: `uv run pytest` (154 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
+Development: `uv run pytest` (161 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
 
 ## Limitations
 

@@ -109,3 +109,41 @@ def test_report_prints_markdown(tmp_path: Path) -> None:
     assert runner.invoke(cli.app, args).exit_code == 0
     result = runner.invoke(cli.app, ["report", str(tmp_path / "benchmark-1000.json")])
     assert result.exit_code == 0 and "| **ortools-rolling** |" in result.output
+
+
+@pytest.mark.parametrize("flag", ["--n", "--realizations"])
+def test_benchmark_rejects_zero_runs(tmp_path: Path, flag: str) -> None:
+    # Regression: --n 0 wrote an empty table over the published results.
+    result = runner.invoke(cli.app, ["benchmark", flag, "0", "--out", str(tmp_path)])
+    assert result.exit_code == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_negative_budget_rejected_without_traceback() -> None:
+    result = runner.invoke(cli.app, ["run", "--random-seed", "1", "--budget", "-1"])
+    assert result.exit_code == 2
+    assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize("content", ["not json", "{}"])
+def test_report_bad_file_is_friendly(tmp_path: Path, content: str) -> None:
+    bad = tmp_path / "bad.json"
+    bad.write_text(content, encoding="utf-8")
+    result = runner.invoke(cli.app, ["report", str(bad)])
+    assert result.exit_code == 2 and "error:" in result.output
+
+
+def test_unwritable_log_is_friendly(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+    result = runner.invoke(
+        cli.app, ["run", "--random-seed", "1", "--log", str(blocker / "run.jsonl")]
+    )
+    assert result.exit_code == 2 and "error:" in result.output
+
+
+def test_replay_of_empty_log_fails(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text('{"not": "an event"}\n', encoding="utf-8")
+    result = runner.invoke(cli.app, ["replay", str(empty)])
+    assert result.exit_code == 2 and "no events" in result.output
