@@ -98,7 +98,7 @@ def test_write_results_excludes_timing(tmp_path: Path) -> None:
     assert "solver_ms" not in text
     assert "10.123457" in text  # rounded to 6 dp
     timing = json.loads(timing_path.read_text("utf-8"))
-    assert timing["greedy-heft"]["solver_ms_p50"] == 7.0
+    assert timing["greedy-heft"]["per_solve_ms"]["p50"] == 7.0
     write_results(_result(), tmp_path / "again")
     assert (tmp_path / "again" / "benchmark-42.json").read_text("utf-8") == text
 
@@ -114,7 +114,7 @@ def test_cis_resample_dags_not_runs() -> None:
         cfg=BenchmarkConfig(n_dags=2, n_realizations=3),
         runs={"ortools-rolling": ref, "greedy-heft": other},
     )
-    assert benchmark.report._paired(res, "greedy-heft", "makespan") == [2.0, 10.0]
+    assert benchmark.per_dag_diffs(res, "greedy-heft", "makespan") == [2.0, 10.0]
 
 
 def test_run_benchmark_with_fake_engine(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -170,3 +170,63 @@ def test_markdown_summary_puts_reference_first_with_cis(tmp_path: Path) -> None:
     rows = [line for line in md.splitlines() if line.startswith("| ")]
     assert rows[1].startswith("| **ortools-rolling** |")
     assert "| greedy-heft | 0.0 [0.0, 0.0]" in md
+
+
+def _m(makespan: float, cost: float, solver_ms: tuple[float, ...] = ()) -> RunMetrics:
+    return RunMetrics(makespan, cost, cost, 0, 0, 0.0, 0, 1.0, len(solver_ms), solver_ms, 0.0)
+
+
+def test_win_loss_tie_per_dag_with_tolerance() -> None:
+    # 3 DAGs x 2 realizations. DAG means: ref 100/100/100; other 110 (ref better), 90, 100.3 (tie).
+    ref = [_m(100, 1)] * 6
+    other = [_m(105, 1), _m(115, 1), _m(90, 1), _m(90, 1), _m(100.3, 1), _m(100.3, 1)]
+    res = BenchmarkResult(
+        cfg=BenchmarkConfig(n_dags=3, n_realizations=2),
+        runs={"ortools-rolling": ref, "greedy-heft": other},
+    )
+    assert benchmark.win_loss_tie(res, "greedy-heft", "makespan") == {
+        "reference_better": 1,
+        "baseline_better": 1,
+        "ties": 1,
+    }
+
+
+def test_solver_overhead_percentiles_and_pessimistic_makespan() -> None:
+    runs = [_m(10.0, 1, (100.0, 300.0)), _m(20.0, 1, (200.0,))]
+    out = benchmark.solver_overhead(runs)
+    assert out["per_solve_ms"]["max"] == 300.0 and out["per_solve_ms"]["n"] == 3
+    assert out["runs"][0]["makespan_plus_solve_s"] == pytest.approx(10.4)
+    assert out["per_run_solve_s"]["max"] == pytest.approx(0.4)
+
+
+def test_ablations_written_apart_and_rendered(tmp_path: Path) -> None:
+    res = BenchmarkResult(
+        cfg=BenchmarkConfig(n_dags=1, n_realizations=2),
+        runs={
+            "ortools-rolling": [_m(10, 1)] * 2,
+            "greedy-heft": [_m(12, 1)] * 2,
+            "ortools-static": [_m(11, 1)] * 2,
+        },
+    )
+    bench_path, _ = write_results(res, tmp_path, ablations={"ortools-static"})
+    doc = json.loads(bench_path.read_text("utf-8"))
+    assert set(doc["strategies"]) == {"ortools-rolling", "greedy-heft"}
+    assert set(doc["ablations"]) == {"ortools-static"}
+    md = benchmark.markdown_summary(doc)
+    assert "Ablations" in md and "| ortools-static |" in md
+
+
+def test_n_unplanned_counts_starts_outside_any_plan() -> None:
+    events = [
+        plan(2),
+        ev(0.0, EventType.RESOLVE, solve_ms=1.0, data={"snapshot": {"a": ["A", 0, 3]}}),
+        ev(0.0, EventType.START, task="a"),
+        ev(3.0, EventType.FINISH, task="a"),
+        ev(3.0, EventType.START, task="a.fc0"),
+        ev(5.0, EventType.FINISH, task="a.fc0"),
+    ]
+    assert metrics_from_events(events, None).n_unplanned == 1
+    assert (
+        metrics_from_events([plan(1), ev(1.0, EventType.FINISH, task="x")], None).n_unplanned
+        is None
+    )

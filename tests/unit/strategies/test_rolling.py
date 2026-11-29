@@ -135,3 +135,23 @@ def test_backoff_task_is_replanned_not_pinned() -> None:
     events = _run(wf, fleet, ScriptedRunner(script))
     assert not [e for e in _of(events, EventType.RESOLVE) if e.data.get("status") == "FAILED"]
     assert {e.task for e in _of(events, EventType.FINISH)} == {"a", "b", "c"}
+
+
+def test_static_solves_once_and_greedily_dispatches_spawned_tasks() -> None:
+    from neuro_orch.strategies import OrtoolsStatic
+
+    def spawn_and_drift(t: TaskNode, a: AgentProfile, attempt: int, n: int) -> RunResult | None:
+        dur = 3.0 * a.est_duration_s(t)  # big deviation: rolling would re-solve, static must not
+        kids = tuple(mk_task(f"r.fc{k}") for k in range(2)) if t.id == "r" else ()
+        return RunResult(
+            tokens_in=1, tokens_out=1, duration_s=dur, status=RunStatus.OK, spawned=kids
+        )
+
+    wf = Workflow(id="w", tasks=(mk_task("r"), mk_task("c", deps=("r",))))
+    events = asyncio.run(
+        run_workflow(
+            wf, _fleet(), OrtoolsStatic(), ScriptedRunner(spawn_and_drift), VirtualClock(), seed=0
+        )
+    )
+    assert len(_of(events, EventType.RESOLVE)) == 1
+    assert {e.task for e in _of(events, EventType.FINISH)} == {"r", "c", "r.fc0", "r.fc1"}

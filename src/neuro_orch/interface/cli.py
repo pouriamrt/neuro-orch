@@ -38,7 +38,7 @@ from neuro_orch.planning import llm_plan, random_workflow, template
 from neuro_orch.presets.calibration import fit, probe, rmse, write_calibration
 from neuro_orch.presets.calibration import packaged_path as packaged_calibration_path
 from neuro_orch.presets.fleets import benchmark_fleet, cloud_fleet, default_fleet
-from neuro_orch.strategies import STRATEGIES
+from neuro_orch.strategies import ABLATIONS, STRATEGIES
 
 app = typer.Typer(name="neuro-orch", no_args_is_help=True, add_completion=False)
 console = Console()
@@ -190,14 +190,14 @@ def benchmark(
     try:
         result = run_benchmark(
             cfg,
-            STRATEGIES,
+            {**STRATEGIES, **ABLATIONS},
             workflow_factory=random_workflow,
             fleet=benchmark_fleet(),
             runner_factory=lambda s, f: MockStochasticRunner(MockEnvironment(s, f)),
         )
     except NeuroOrchError as exc:
         raise _fail(str(exc)) from None
-    bench_path, timing_path = write_results(result, out)
+    bench_path, timing_path = write_results(result, out, ablations=ABLATIONS)
     typer.echo(markdown_summary(json.loads(bench_path.read_text(encoding="utf-8"))))
     console.print(f"results: {bench_path}  timing: {timing_path}")
 

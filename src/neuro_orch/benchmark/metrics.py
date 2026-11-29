@@ -36,6 +36,8 @@ class RunMetrics:
     n_resolves: int
     solver_ms: tuple[float, ...]
     solver_det_time: float
+    # Tasks started before any CP-SAT plan covered them (None for strategies that never plan).
+    n_unplanned: int | None = None
 
 
 def _n_spawned(event: Event) -> int:
@@ -57,6 +59,13 @@ def metrics_from_events(events: Sequence[Event], budget_usd: float | None) -> Ru
     # Integer micro-USD comparison, matching the engine's own budget accounting.
     budget_micro = None if budget_usd is None else round(budget_usd * MICRO_PER_USD)
     over_micro = 0 if budget_micro is None else max(0, spent_micro - budget_micro)
+    planned: set[str] = set()
+    unplanned: set[str] = set()
+    for e in events:
+        if e.type is EventType.RESOLVE:
+            planned.update(e.data.get("snapshot", {}))
+        elif e.type is EventType.START and e.task is not None and e.task not in planned:
+            unplanned.add(e.task)
     return RunMetrics(
         makespan=max(ends, default=0.0),
         cost_usd=cost,
@@ -69,6 +78,7 @@ def metrics_from_events(events: Sequence[Event], budget_usd: float | None) -> Ru
         n_resolves=len(resolves),
         solver_ms=tuple(e.solve_ms for e in resolves if e.solve_ms is not None),
         solver_det_time=sum(float(e.data.get("det_time", 0.0)) for e in resolves),
+        n_unplanned=len(unplanned) if resolves else None,
     )
 
 
