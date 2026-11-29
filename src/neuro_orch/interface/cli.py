@@ -236,7 +236,7 @@ def calibrate(
         runner = LiteLLMRunner()
         fitted: dict[str, tuple[float, float, int, float]] = {}
         table = Table(title="calibration")
-        for col in ("model", "assumed latency / tok/s", "measured latency / tok/s", "n", "RMSE"):
+        for col in ("model", "current latency / tok/s", "measured latency / tok/s", "n", "RMSE"):
             table.add_column(col)
         for agent in sorted(
             {a.model: a for a in fleet.agents if a.provider != "local"}.values(),
