@@ -113,7 +113,14 @@ class OrtoolsRolling:
 
     def _request(self, state: EngineState) -> ScheduleRequest:
         now = math.ceil(state.now)
-        pending = tuple(t for t in state.workflow.tasks if state.status[t.id] is TaskStatus.PENDING)
+        # A task sleeping out a 429 is not running (its slot is free and may be reused), so it is
+        # re-planned like a pending task; pinning it to its agent could exceed max_concurrent.
+        pending = tuple(
+            t
+            for t in state.workflow.tasks
+            if state.status[t.id] is TaskStatus.PENDING
+            or (state.status[t.id] is TaskStatus.RUNNING and t.id not in state.running)
+        )
         pinned = {
             r.task_id: Assignment(
                 task_id=r.task_id,
@@ -123,7 +130,6 @@ class OrtoolsRolling:
             )
             for r in state.running.values()
         }
-        pinned.update(self._backoff_pins(state, now, pinned))
         finished = {tid: math.ceil(t) for tid, t in state.finished_end.items()}
         # Ceil request starts: a window that expires later is the conservative choice.
         carried = {
@@ -148,18 +154,3 @@ class OrtoolsRolling:
             deadline_s=state.workflow.deadline_s,
             hint=self.plan,
         )
-
-    def _backoff_pins(
-        self, state: EngineState, now: int, pinned: dict[str, Assignment]
-    ) -> dict[str, Assignment]:
-        """Tasks sleeping out a 429 hold their agent until they rerun; pin them at ``now``."""
-        out: dict[str, Assignment] = {}
-        for tid, status in state.status.items():
-            if status is not TaskStatus.RUNNING or tid in pinned or self.plan is None:
-                continue
-            prev = self.plan.assignments.get(tid)
-            if prev is None:
-                continue
-            dur = state.fleet.agent(prev.agent_id).est_duration_s(state.workflow.task(tid))
-            out[tid] = Assignment(task_id=tid, agent_id=prev.agent_id, start=now, end=now + dur)
-        return out

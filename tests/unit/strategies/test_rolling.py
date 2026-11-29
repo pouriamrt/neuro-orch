@@ -113,3 +113,25 @@ def test_rolling_deterministic() -> None:
     a = [e.model_dump(exclude={"solve_ms"}) for e in _run(wf, _fleet())]
     b = [e.model_dump(exclude={"solve_ms"}) for e in _run(wf, _fleet())]
     assert a == b
+
+
+def test_backoff_task_is_replanned_not_pinned() -> None:
+    # Regression: pinning a task that sleeps out a 429 to its agent, while its freed slot was
+    # reused, made the re-solve exceed max_concurrent and come back INFEASIBLE.
+    # t=0 a->A, c->B · t=0.5 a 429s, b takes A's freed slot · t=1 c fails -> re-solve during backoff
+    def script(t: TaskNode, a: AgentProfile, attempt: int, n: int) -> RunResult | None:
+        if t.id == "a" and n == 0:
+            return RunResult(
+                tokens_in=0, tokens_out=0, duration_s=0.5, status=RunStatus.RATE_LIMITED
+            )
+        if t.id == "c" and attempt == 0:
+            return RunResult(tokens_in=1, tokens_out=1, duration_s=1.0, status=RunStatus.FAILED)
+        if t.id == "b":
+            return RunResult(tokens_in=1, tokens_out=1, duration_s=30.0, status=RunStatus.OK)
+        return None
+
+    fleet = mk_fleet(mk_agent("A", conc=1), mk_agent("B", skills=("y",)))
+    wf = Workflow(id="w", tasks=(mk_task("a"), mk_task("b"), mk_task("c", skills=("y",))))
+    events = _run(wf, fleet, ScriptedRunner(script))
+    assert not [e for e in _of(events, EventType.RESOLVE) if e.data.get("status") == "FAILED"]
+    assert {e.task for e in _of(events, EventType.FINISH)} == {"a", "b", "c"}

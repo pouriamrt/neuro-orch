@@ -74,8 +74,8 @@ def _solve_relaxed(req: ScheduleRequest, cfg: SolverConfig) -> Plan:
     b.m.minimize(sum(max(1, OBJECTIVE_SCALE // scale[k]) * v for k, v in slack.items()))
     b.add_hints()
     s1 = b.solver()
-    if s1.solve(b.m) not in _FOUND:
-        raise SchedulerError("no plan found even after relaxing budget and deadline")
+    if (st1 := s1.solve(b.m)) not in _FOUND:
+        raise SchedulerError(f"relaxed solve found no plan: {s1.status_name(st1)}")
     found = {k: s1.value(v) for k, v in slack.items()}
     for k, v in slack.items():
         b.m.add(v <= found[k])
@@ -85,8 +85,8 @@ def _solve_relaxed(req: ScheduleRequest, cfg: SolverConfig) -> Plan:
             b.m.add_hint(p.x, s1.boolean_value(p.x))
     b.m.minimize(b.objective())
     s2 = b.solver()
-    if s2.solve(b.m) not in _FOUND:
-        raise SchedulerError("relaxed re-optimization found no plan")
+    if (st2 := s2.solve(b.m)) not in _FOUND:
+        raise SchedulerError(f"relaxed re-optimization found no plan: {s2.status_name(st2)}")
     plan = b.extract(s2, "RELAXED")
     used = {k: s2.value(v) for k, v in sorted(slack.items())}
     report = InfeasibilityReport(  # conflicts and slack come from the same (returned) solve
