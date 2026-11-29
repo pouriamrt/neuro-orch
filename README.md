@@ -58,8 +58,8 @@ What makes it worth a look:
   paired 95% CIs that exclude zero ([results](#results)).
 - Provider rate limits are encoded exactly. Each request gets a 60-second interval, and cumulative
   constraints handle the sliding TPM/RPM window, so there are no time buckets.
-- Re-planning is not free. A solve-once ablation is faster than the rolling planner, and the logs show
-  why: budget relaxation ([ablations](#ablations-what-re-planning-buys)).
+- Re-planning is not free. A solve-once ablation is faster than the rolling planner, and budget
+  relaxation is a plausible cause ([ablations](#ablations-what-re-planning-buys)).
 - The numbers are reproducible: `results/benchmark-0.json` is byte-identical on rerun, and a test checks
   it across interpreter hash seeds. Model speeds are measured, not assumed.
 
@@ -143,17 +143,18 @@ Tasks per run dispatched without a CP-SAT plan: ortools-rolling-risk0 0.00, orto
 | ortools-static | 5 / 14 / 1 | 12 / 6 / 2 |
 
 The static variant is faster than the rolling planner: 24.6 s on average (CI [8.8, 42.6]), and faster on
-14 of the 20 DAGs. Cost and success rate are tied. The gap is associated with budget relaxation. When
-realized spending runs past what the remaining budget allows, the re-solve's lexicographic relaxation
-first minimizes the overspend, so every remaining task goes to its cheapest eligible agent. On the
-tuning seeds that was the case for 70 of 70 such dispatches. For writing, fact-check and summary tasks
-the cheapest agent is the free local model, the slowest in the fleet and limited to one task at a time;
-for code and math it is the slowest cloud model. The static plan never sees the realized spend. In the
-19 rolling runs with at least one budget relaxation, static is 61.4 s faster. In the 41 runs without
-one, the gap is 7.6 s. Across runs, the number of budget relaxations correlates with the gap at
-r = -0.50. This is a correlation, not a controlled test. One confound: static sends the 2.57 spawned
-tasks per run to their cheapest agent without consulting the budget. These numbers are in
-`analysis.budget_panic` in the results file.
+14 of the 20 DAGs. Cost and success rate are tied. A plausible but not established explanation is budget
+relaxation. When realized spending runs past what the remaining budget allows, the re-solve's
+lexicographic relaxation first minimizes the overspend, so every remaining task goes to its cheapest
+eligible agent (70 of 70 such dispatches on the tuning seeds). In this fleet the shift lands mostly on
+the free local model, the slowest agent and limited to one task at a time: its share of rolling's
+dispatches rises from about 3% to 28% after the first relaxation. The static plan never sees the
+realized spend. In the 19 rolling runs with at least one budget relaxation, static is 61.4 s faster; in
+the 41 runs without one, the gap is 7.6 s. That run-level split overstates the evidence, though: at the
+DAG level the number of relaxations correlates with the gap at r = -0.45, with a 95% cluster-bootstrap
+CI of [-0.85, 0.03] that includes zero, and DAGs that hit the budget may be harder in other ways. One
+more confound: static sends the 2.57 spawned tasks per run to their cheapest agent without consulting
+the budget. The run-level numbers are in `analysis.budget_panic` in the results file.
 
 Dropping the risk term makes plans 9.6 s faster (CI [1.3, 19.2]) and slightly cheaper, with a success
 rate that is statistically tied. It was evaluated after the fact on the reporting seeds and did not
