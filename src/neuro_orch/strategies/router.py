@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from neuro_orch.models import Event, EventType
-from neuro_orch.state import EngineState
+from neuro_orch.core.models import Event, EventType
+from neuro_orch.core.state import EngineState
 from neuro_orch.strategies.base import Dispatch
 
 

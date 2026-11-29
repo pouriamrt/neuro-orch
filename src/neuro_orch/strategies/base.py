@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from neuro_orch.models import Event
-from neuro_orch.state import EngineState
+from neuro_orch.core.models import Event
+from neuro_orch.core.state import EngineState
 
 Dispatch = tuple[str, str]  # (task_id, agent_id)
 

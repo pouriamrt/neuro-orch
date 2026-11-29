@@ -2,7 +2,7 @@
 
 
 def main() -> None:
-    from neuro_orch.cli import app  # lazy: keeps `import neuro_orch` light
+    from neuro_orch.interface.cli import app  # lazy: keeps `import neuro_orch` light
 
     app()
 

@@ -1,0 +1,156 @@
+"""Benchmark metrics, stats and results files, on synthetic event lists."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from factories import mk_agent, mk_fleet, mk_task
+
+from neuro_orch import benchmark
+from neuro_orch.benchmark import (
+    BenchmarkConfig,
+    BenchmarkResult,
+    RunMetrics,
+    budget_for,
+    metrics_from_events,
+    paired_bootstrap_ci,
+    render_table,
+    run_benchmark,
+    write_results,
+)
+from neuro_orch.core.models import Event, EventType, Workflow
+from neuro_orch.core.state import Clock
+
+
+def ev(t: float, type_: EventType, **kw: Any) -> Event:
+    return Event(t=t, type=type_, **kw)
+
+
+def plan(n: int) -> Event:
+    return ev(0.0, EventType.PLAN, data={"n_tasks": n, "strategy": "s"})
+
+
+def test_metrics_counts_429_oom() -> None:
+    events = [
+        plan(2),
+        ev(1.0, EventType.RATE_LIMITED, task="a"),
+        ev(2.0, EventType.RATE_LIMITED, task="a"),
+        ev(3.0, EventType.OOM, task="b"),
+        ev(4.0, EventType.FINISH, task="a", cost_micro=2_000_000),
+        ev(9.0, EventType.FAIL, task="b", cost_micro=1_000_000),
+        ev(5.0, EventType.RESOLVE, solve_ms=12.5, data={"det_time": 0.25}),
+    ]
+    m = metrics_from_events(events, None)
+    assert (m.n_429, m.n_oom, m.n_resolves) == (2, 1, 1)
+    assert m.makespan == 9.0
+    assert m.cost_usd == 3.0
+    assert m.cost_per_completed_usd == 3.0
+    assert m.solver_ms == (12.5,)
+    assert m.solver_det_time == 0.25
+
+
+def test_success_rate_counts_spawned() -> None:
+    events = [
+        plan(2),
+        ev(1.0, EventType.SPAWN, task="a", data={"children": ["a.fc0", "a.fc1"]}),
+        ev(2.0, EventType.FINISH, task="a"),
+        ev(3.0, EventType.FINISH, task="a.fc0"),
+    ]
+    assert metrics_from_events(events, None).success_rate == 0.5  # 2 of 4
+
+
+def test_budget_overrun() -> None:
+    events = [plan(1), ev(1.0, EventType.FINISH, task="a", cost_micro=1_500_000)]
+    assert metrics_from_events(events, 1.0).budget_overrun_usd == pytest.approx(0.5)
+    assert metrics_from_events(events, 2.0).budget_overrun_usd == 0.0
+    assert metrics_from_events(events, None).budget_overrun_usd == 0.0
+
+
+def test_bootstrap_ci_seeded_and_brackets_mean() -> None:
+    diffs = [1.0, 2.0, 3.0, 4.0, 5.0, 2.5, 3.5]
+    a = paired_bootstrap_ci(diffs, n=500, seed=7)
+    assert a == paired_bootstrap_ci(diffs, n=500, seed=7)
+    mean, lo, hi = a
+    assert lo <= mean <= hi
+    assert mean == pytest.approx(sum(diffs) / len(diffs))
+
+
+def test_budget_for_ignores_free_agents() -> None:
+    free = mk_agent("free", cin=0.0, cout=0.0)
+    paid = mk_agent("paid", cin=0.001, cout=0.001)  # 200 tokens -> 0.0002 USD
+    wf = Workflow(id="w", tasks=(mk_task("a"), mk_task("b", skills=["y"])))
+    fleet = mk_fleet(free, paid, mk_agent("only_free", skills=["y"], cin=0.0, cout=0.0))
+    assert budget_for(wf, fleet) == pytest.approx(1.25 * 0.0002)
+
+
+def _result() -> BenchmarkResult:
+    m = RunMetrics(10.123456789, 1.5, 0.75, 2, 1, 0.0, 0, 1.0, 3, (5.0, 9.0), 0.5)
+    return BenchmarkResult(
+        cfg=BenchmarkConfig(base_seed=42),
+        runs={"ortools-rolling": [m, m], "greedy-heft": [m, m]},
+    )
+
+
+def test_write_results_excludes_timing(tmp_path: Path) -> None:
+    bench_path, timing_path = write_results(_result(), tmp_path)
+    assert bench_path.name == "benchmark-42.json" and timing_path.name == "timing-42.json"
+    text = bench_path.read_text("utf-8")
+    assert "solver_ms" not in text
+    assert "10.123457" in text  # rounded to 6 dp
+    timing = json.loads(timing_path.read_text("utf-8"))
+    assert timing["greedy-heft"]["solver_ms_p50"] == 7.0
+    write_results(_result(), tmp_path / "again")
+    assert (tmp_path / "again" / "benchmark-42.json").read_text("utf-8") == text
+
+
+def test_render_table_has_ci_vs_reference() -> None:
+    table = render_table(_result())
+    assert len(table.rows) == 2 and len(table.columns) == 1 + len(benchmark.METRICS)
+
+
+def test_run_benchmark_with_fake_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    seeds: list[int] = []
+
+    async def fake_run(
+        workflow: Workflow, fleet: Any, strategy: Any, runner: Any, clock: Clock, *, seed: int
+    ) -> list[Event]:
+        seeds.append(seed)
+        return [plan(1), ev(2.0, EventType.FINISH, task="a", cost_micro=100)]
+
+    monkeypatch.setattr(benchmark.runner, "run_workflow", fake_run)
+    fleet = mk_fleet(mk_agent("m"))
+
+    class Dummy:
+        name = "d"
+
+    res = run_benchmark(
+        BenchmarkConfig(n_dags=2, n_realizations=2),
+        {"a": Dummy, "b": Dummy},  # type: ignore[dict-item]
+        workflow_factory=lambda s: Workflow(id=f"w{s}", tasks=(mk_task("a"),)),
+        fleet=fleet,
+        runner_factory=lambda s, f: None,  # type: ignore[arg-type,return-value]
+    )
+    assert {k: len(v) for k, v in res.runs.items()} == {"a": 4, "b": 4}
+    assert seeds[0] == seeds[1]  # strategies share the env seed within a (dag, r) pair
+
+
+def test_cost_per_completed_is_none_when_nothing_finished() -> None:
+    # Regression: 0.0 here made a run that failed everything look like the cheapest.
+    events = [plan(1), ev(1.0, EventType.FAIL, task="a", cost_micro=500)]
+    assert metrics_from_events(events, None).cost_per_completed_usd is None
+
+
+def test_budget_violation_counted_in_integer_micro() -> None:
+    events = [plan(1), ev(1.0, EventType.FINISH, task="a", cost_micro=300_001)]
+    assert metrics_from_events(events, 0.3).budget_violations == 1
+    assert metrics_from_events(events, 0.300001).budget_violations == 0
+
+
+def test_results_json_uses_lf_and_carries_cis(tmp_path: Path) -> None:
+    bench_path, _ = write_results(_result(), tmp_path)
+    raw = bench_path.read_bytes()
+    assert b"\r\n" not in raw
+    cis = json.loads(raw)["paired_ci_vs_reference"]["greedy-heft"]
+    assert cis["makespan"] == [0.0, 0.0, 0.0]
+    assert "ortools-rolling" not in json.loads(raw)["paired_ci_vs_reference"]

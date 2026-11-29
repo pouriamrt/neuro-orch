@@ -7,9 +7,9 @@ import copy
 import logging
 import math
 
-from neuro_orch.models import Assignment, Event, EventType, Plan, SchedulerError, TaskStatus
-from neuro_orch.scheduler import ScheduleRequest, SolverConfig, solve
-from neuro_orch.state import EngineState, RateWindow
+from neuro_orch.core.models import Assignment, Event, EventType, Plan, SchedulerError, TaskStatus
+from neuro_orch.core.state import EngineState, RateWindow
+from neuro_orch.scheduling import ScheduleRequest, SolverConfig, solve
 from neuro_orch.strategies.base import Dispatch
 
 log = logging.getLogger(__name__)

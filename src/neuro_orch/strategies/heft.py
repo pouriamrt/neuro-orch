@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from neuro_orch.models import AgentProfile, Event, EventType, TaskNode, TaskStatus
-from neuro_orch.scheduler import eligible_agents
-from neuro_orch.state import EngineState
+from neuro_orch.core.models import AgentProfile, Event, EventType, TaskNode, TaskStatus
+from neuro_orch.core.state import EngineState
+from neuro_orch.scheduling import eligible_agents
 from neuro_orch.strategies.base import Dispatch
 
 

@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.scripts]
-neuro-orch = "neuro_orch.cli:app"
+neuro-orch = "neuro_orch.interface.cli:app"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
@@ -51,6 +51,10 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Frozen dataclass: safe as a default argument.
+extend-immutable-calls = ["neuro_orch.scheduling.request.SolverConfig"]
 
 [tool.mypy]
 strict = true

@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 
-from neuro_orch.models import AgentProfile, Fleet, Provider, TaskNode
+from neuro_orch.core.models import AgentProfile, Fleet, Provider, TaskNode
 
 
 def mk_task(
