@@ -38,7 +38,7 @@ class RunMetrics:
     solver_det_time: float
     # Tasks started before any CP-SAT plan covered them (None for strategies that never plan).
     n_unplanned: int | None = None
-    # Re-solves whose budget had to be relaxed (spend already past what the plan could meet).
+    # Solves (initial or re-solve) whose budget had to be relaxed to find any plan.
     n_budget_relaxations: int = 0
 
 

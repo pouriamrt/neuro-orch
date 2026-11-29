@@ -21,6 +21,11 @@ All notable changes to this project are documented here. Format follows
 - Backoff jitter could exceed the 60 s cap.
 - The consecutive-429 counter did not reset after other failures.
 - HEFT did not reserve the cost of running work.
+- `neuro-orch calibrate` wrote to the packaged calibration by default, which silently changed the
+  benchmark fleet. It now writes `results/calibration.json`, results record the calibration sha256 and
+  the exact speeds used, and a test guard fails if any test touches the packaged file.
+- Thinking settings match exact Claude 5.x model ids; older Claude models get none. Upstream context
+  in prompts is now a true 16,000-character cap.
 - Workflow steps ran with default model thinking, which could spend the whole output budget on hidden
   reasoning. Thinking is now off where the model allows it, with low effort and headroom elsewhere.
 

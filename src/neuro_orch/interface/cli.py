@@ -35,8 +35,7 @@ from neuro_orch.execution.runners import (
 )
 from neuro_orch.interface.dashboard import load_events, replay, write_events
 from neuro_orch.planning import llm_plan, random_workflow, template
-from neuro_orch.presets.calibration import fit, probe, rmse, write_calibration
-from neuro_orch.presets.calibration import packaged_path as packaged_calibration_path
+from neuro_orch.presets.calibration import calibration_sha256, fit, probe, rmse, write_calibration
 from neuro_orch.presets.fleets import benchmark_fleet, cloud_fleet, default_fleet
 from neuro_orch.strategies import ABLATIONS, STRATEGIES
 
@@ -190,17 +189,20 @@ def benchmark(
 ) -> None:
     """Compare every strategy on seeded random DAGs; writes benchmark and timing JSON."""
     cfg = BenchmarkConfig(base_seed=seed, n_dags=n, n_realizations=realizations)
+    fleet = benchmark_fleet()
     try:
         result = run_benchmark(
             cfg,
             {**STRATEGIES, **ABLATIONS},
             workflow_factory=random_workflow,
-            fleet=benchmark_fleet(),
+            fleet=fleet,
             runner_factory=lambda s, f: MockStochasticRunner(MockEnvironment(s, f)),
         )
     except NeuroOrchError as exc:
         raise _fail(str(exc)) from None
-    bench_path, timing_path = write_results(result, out, ablations=ABLATIONS)
+    bench_path, timing_path = write_results(
+        result, out, ablations=ABLATIONS, fleet=fleet, calibration_sha256=calibration_sha256()
+    )
     typer.echo(markdown_summary(json.loads(bench_path.read_text(encoding="utf-8"))))
     console.print(f"results: {bench_path}  timing: {timing_path}")
 
@@ -225,12 +227,17 @@ def report(
 def calibrate(
     fleet_kind: Annotated[FleetKind, typer.Option("--fleet")] = FleetKind.cloud,
     out: Annotated[
-        Path | None, typer.Option(help="Defaults to the packaged calibration.json.")
+        Path | None,
+        typer.Option(
+            help="Default: results/calibration.json. Pass the packaged path to update fleets."
+        ),
     ] = None,
 ) -> None:
     """Measure each model's latency and tokens/sec with a few short real calls (costs cents)."""
     fleet = _FLEETS[fleet_kind]()
-    target = out or packaged_calibration_path()
+    # Never overwrite the packaged file by default: it feeds the published benchmark fleet.
+    target = out or Path("results/calibration.json")
+    target.parent.mkdir(parents=True, exist_ok=True)
     try:
         LiteLLMRunner.preflight(fleet)
         runner = LiteLLMRunner()

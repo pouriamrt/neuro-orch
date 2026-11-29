@@ -24,6 +24,7 @@ from neuro_orch.benchmark.analysis import (
     win_loss_tie,
 )
 from neuro_orch.benchmark.runner import BenchmarkResult
+from neuro_orch.core.models import Fleet
 
 ROUND_DP = 6
 CI_METHOD = "percentile bootstrap over DAGs; realizations averaged per DAG"
@@ -49,8 +50,30 @@ def _rows(result: BenchmarkResult, name: str) -> Rows:
     return rows
 
 
+def _fleet_block(fleet: Fleet | None, calibration_sha256: str | None) -> dict[str, Any] | None:
+    """The exact speeds and caps the run used, so results stay traceable to their calibration."""
+    if fleet is None:
+        return None
+    return {
+        "calibration_sha256": calibration_sha256,
+        "agents": {
+            a.id: {
+                "base_latency_s": a.base_latency_s,
+                "tokens_per_sec": a.tokens_per_sec,
+                "max_concurrent": a.max_concurrent,
+            }
+            for a in sorted(fleet.agents, key=lambda a: a.id)
+        },
+    }
+
+
 def write_results(
-    result: BenchmarkResult, out_dir: Path, ablations: Collection[str] = ()
+    result: BenchmarkResult,
+    out_dir: Path,
+    ablations: Collection[str] = (),
+    *,
+    fleet: Fleet | None = None,
+    calibration_sha256: str | None = None,
 ) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     seed = result.cfg.base_seed
@@ -67,6 +90,7 @@ def write_results(
             "metrics": {n: {m: win_loss_tie(result, n, m) for m in WLT_METRICS} for n in others},
         },
         "analysis": {"budget_panic": budget_panic(result)},
+        "fleet": _fleet_block(fleet, calibration_sha256),
     }
     timing = {n: solver_overhead(result.runs[n]) for n in names}
     bench_path = out_dir / f"benchmark-{seed}.json"

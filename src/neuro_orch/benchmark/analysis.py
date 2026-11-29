@@ -24,7 +24,7 @@ def _chunks(result: BenchmarkResult, name: str, metric: str) -> list[list[tuple[
     ref = result.runs.get(REFERENCE, [])
     runs = result.runs[name]
     if len(ref) != len(runs):
-        return []
+        raise ValueError(f"{name} and {REFERENCE} must have the same number of paired runs")
     k = max(1, result.cfg.n_realizations)
     out = []
     for i in range(0, len(runs), k):
@@ -67,7 +67,10 @@ def win_loss_tie(result: BenchmarkResult, name: str, metric: str) -> dict[str, i
 
 
 def budget_panic(result: BenchmarkResult, static: str = "ortools-static") -> dict[str, Any] | None:
-    """Does budget relaxation explain the static-vs-rolling makespan gap? Per paired run."""
+    """How the static-vs-rolling makespan gap is associated with budget relaxations, per run.
+
+    A correlation, not a causal test.
+    """
     ref, other = result.runs.get(REFERENCE), result.runs.get(static)
     if not ref or not other or len(ref) != len(other):
         return None

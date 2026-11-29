@@ -1701,6 +1701,36 @@
     "n_dags": 20,
     "n_realizations": 3
   },
+  "fleet": {
+    "agents": {
+      "gpt-mini": {
+        "base_latency_s": 0.308,
+        "max_concurrent": 3,
+        "tokens_per_sec": 66.7
+      },
+      "haiku": {
+        "base_latency_s": 0.411,
+        "max_concurrent": 4,
+        "tokens_per_sec": 221.6
+      },
+      "llama-local": {
+        "base_latency_s": 0.3,
+        "max_concurrent": 1,
+        "tokens_per_sec": 25.0
+      },
+      "opus": {
+        "base_latency_s": 0.464,
+        "max_concurrent": 2,
+        "tokens_per_sec": 117.2
+      },
+      "sonnet": {
+        "base_latency_s": 0.772,
+        "max_concurrent": 3,
+        "tokens_per_sec": 153.7
+      }
+    },
+    "calibration_sha256": "6c0fa0cb688d49406ca404667b9369b281562b1cf3a7c98ddc4249571e868b0d"
+  },
   "paired_ci_method": "percentile bootstrap over DAGs; realizations averaged per DAG",
   "paired_ci_vs_reference": {
     "greedy-cheapest": {

@@ -94,3 +94,10 @@ def test_rmse_is_zero_on_exact_fit() -> None:
     samples = [Sample(n, 1.0 + n / 50.0) for n in (100, 300)]
     assert rmse(samples, 1.0, 50.0) == pytest.approx(0.0)
     assert rmse([Sample(100, 4.0)], 1.0, 50.0) == pytest.approx(1.0)
+
+
+def test_fit_rejects_unusable_samples_cleanly() -> None:
+    from neuro_orch.core.models import NeuroOrchError
+
+    with pytest.raises(NeuroOrchError, match="cannot fit"):
+        fit([Sample(100, 0.0), Sample(200, 0.0)])

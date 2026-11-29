@@ -204,6 +204,11 @@ def test_calibrate_writes_fitted_speeds(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
     monkeypatch.setattr(cli, "LiteLLMRunner", FakeLiteLLM)
     out = tmp_path / "cal.json"
+    monkeypatch.chdir(tmp_path)
+    assert runner.invoke(cli.app, ["calibrate"]).exit_code == 0
+    assert (
+        tmp_path / "results" / "calibration.json"
+    ).exists()  # never the packaged file by default
     result = runner.invoke(cli.app, ["calibrate", "--out", str(out)])
     assert result.exit_code == 0, result.output
     models = json.loads(out.read_text(encoding="utf-8"))["models"]

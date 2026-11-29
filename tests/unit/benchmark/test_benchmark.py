@@ -259,3 +259,27 @@ def test_budget_panic_analysis_written_to_json(tmp_path: Path) -> None:
     assert panic["mean_gap_with_relaxation_s"] == -45.0
     assert panic["mean_gap_without_relaxation_s"] == -3.0
     assert panic["pearson_r_relaxations_vs_gap"] < 0
+
+
+def test_results_record_fleet_and_calibration_provenance(tmp_path: Path) -> None:
+    from neuro_orch.benchmark import BenchmarkResult as BR
+
+    res = BR(cfg=BenchmarkConfig(n_dags=1, n_realizations=1), runs={"ortools-rolling": [_m(1, 1)]})
+    fleet = mk_fleet(mk_agent("A", tps=77.0, lat=0.5, conc=2))
+    bench_path, _ = write_results(res, tmp_path, fleet=fleet, calibration_sha256="abc123")
+    doc = json.loads(bench_path.read_text("utf-8"))
+    assert doc["fleet"]["calibration_sha256"] == "abc123"
+    assert doc["fleet"]["agents"]["A"] == {
+        "base_latency_s": 0.5,
+        "max_concurrent": 2,
+        "tokens_per_sec": 77.0,
+    }
+
+
+def test_mismatched_run_counts_raise() -> None:
+    res = BenchmarkResult(
+        cfg=BenchmarkConfig(n_dags=1, n_realizations=2),
+        runs={"ortools-rolling": [_m(1, 1)] * 2, "greedy-heft": [_m(1, 1)]},
+    )
+    with pytest.raises(ValueError, match="paired"):
+        benchmark.win_loss_tie(res, "greedy-heft", "makespan")

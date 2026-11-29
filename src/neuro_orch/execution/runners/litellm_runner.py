@@ -24,7 +24,6 @@ log = logging.getLogger(__name__)
 _KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 WORDS_PER_TOKEN = 0.75  # rough English average
 MAX_CONTEXT_CHARS = 16_000  # upstream text budget per prompt, split across parents
-MIN_PARENT_CHARS = 1_000
 # Workflow steps need answers, not long hidden reasoning. Measured on claude-haiku-5-5: default
 # thinking used ~45% of the output budget, and on long prompts even effort="low" spent the whole
 # max_tokens on reasoning and returned nothing. So thinking is turned off where the model allows.
@@ -32,13 +31,25 @@ REASONING_EFFORT = "low"
 THINKING_HEADROOM = 1024  # extra max_tokens where thinking cannot be turned off
 
 
+# Claude 5.x models whose thinking cannot be turned off: low effort plus token headroom.
+_ALWAYS_THINKING = ("claude-opus-5-5", "claude-fable-5")
+
+
+def needs_thinking_headroom(model: str) -> bool:
+    return any(m in model for m in _ALWAYS_THINKING)
+
+
 def thinking_params(model: str) -> dict[str, object]:
-    """Least-thinking setting each model accepts (Claude 5.x rules; other providers ignore it)."""
-    if "haiku" in model:
+    """Least-thinking setting each model accepts, matched on exact Claude 5.x model ids."""
+    if "claude-haiku-5-5" in model:
         return {"thinking": {"type": "disabled"}}
-    if "sonnet" in model:
+    if "claude-sonnet-5-5" in model:
         return {"thinking": {"type": "between_tools"}}  # "disabled" is rejected on Sonnet 5.5
-    return {"reasoning_effort": REASONING_EFFORT}  # Opus 5.5 cannot disable thinking
+    if needs_thinking_headroom(model):
+        return {"reasoning_effort": REASONING_EFFORT}
+    if "claude" in model:
+        return {}  # older Claude: thinking is off unless requested; effort would turn it on
+    return {"reasoning_effort": REASONING_EFFORT}  # reasoning models obey it; others drop it
 
 
 MIN_MAX_TOKENS = 256
@@ -60,7 +71,7 @@ def _default_prompt(task: TaskNode, context: Mapping[str, str], goal: str | None
         f"Skills needed: {skills}",
     ]
     if context:
-        per_parent = max(MIN_PARENT_CHARS, MAX_CONTEXT_CHARS // len(context))
+        per_parent = MAX_CONTEXT_CHARS // len(context)  # a true cap, however many parents
         parts.append("Results from the steps this one depends on:")
         parts += [f"### {dep}\n{_clip(text, per_parent)}" for dep, text in sorted(context.items())]
     parts.append(f"Respond with the result of your task only. Keep it under {words} words.")
@@ -77,6 +88,7 @@ class LiteLLMRunner(BaseAgentRunner):
         prompt_builder: Callable[[TaskNode, Mapping[str, str]], str] | None = None,
         goal: str | None = None,
     ) -> None:
+        """``goal`` is only used by the default prompt; a custom ``prompt_builder`` gets none."""
         self.timeout_s = timeout_s
         self.prompt_builder = prompt_builder or (lambda t, c: _default_prompt(t, c, goal))
 
@@ -110,7 +122,7 @@ class LiteLLMRunner(BaseAgentRunner):
                 messages=[{"role": "user", "content": self.prompt_builder(task, context or {})}],
                 # Headroom over the estimate: thinking counts toward max_tokens on some models.
                 max_tokens=max(MIN_MAX_TOKENS, math.ceil(task.est_out * MAX_TOKENS_MARGIN))
-                + (THINKING_HEADROOM if "opus" in agent.model else 0),
+                + (THINKING_HEADROOM if needs_thinking_headroom(agent.model) else 0),
                 timeout=self.timeout_s,
                 drop_params=True,  # models without these settings simply ignore them
                 **thinking_params(agent.model),

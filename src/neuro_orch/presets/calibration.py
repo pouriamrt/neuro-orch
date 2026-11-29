@@ -7,6 +7,7 @@ presets apply at import time.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -16,7 +17,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from neuro_orch.core.models import AgentProfile, RunStatus, TaskNode
+from neuro_orch.core.models import AgentProfile, NeuroOrchError, RunStatus, TaskNode
 from neuro_orch.execution.runners.base import BaseAgentRunner
 from neuro_orch.execution.runners.litellm_runner import thinking_params
 
@@ -38,6 +39,8 @@ def fit(samples: Sequence[Sample]) -> tuple[float, float]:
     """(base_latency_s, tokens_per_sec). Falls back to pure throughput if the fit is degenerate."""
     if not samples:
         raise ValueError("no samples to fit")
+    if all(s.duration_s <= 0 for s in samples):
+        raise NeuroOrchError("cannot fit speeds: every probe reported zero duration")
     xs = [float(s.tokens_out) for s in samples]
     ys = [s.duration_s for s in samples]
     if len(set(xs)) >= 2:
@@ -107,6 +110,12 @@ def apply_calibration(
 
 def packaged_path() -> Path:
     return Path(str(resources.files("neuro_orch.presets") / "calibration.json"))
+
+
+def calibration_sha256(path: Path | None = None) -> str | None:
+    """Hash of the calibration file the fleets load; None if there is none."""
+    path = path or packaged_path()
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
 def load_calibration(path: Path | None = None) -> Calibration:

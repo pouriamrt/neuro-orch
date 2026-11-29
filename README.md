@@ -143,13 +143,17 @@ Tasks per run dispatched without a CP-SAT plan: ortools-rolling-risk0 0.00, orto
 | ortools-static | 5 / 14 / 1 | 12 / 6 / 2 |
 
 The static variant is faster than the rolling planner: 24.6 s on average (CI [8.8, 42.6]), and faster on
-14 of the 20 DAGs. Cost and success rate are tied. The per-run logs point to the cause. When realized
-spending runs past what the remaining budget allows, the re-solve's lexicographic relaxation first
-minimizes the overspend, and that moves every remaining task to its cheapest, slowest agent. The static
-plan never sees the realized spend. In the 19 rolling runs with at least one budget relaxation, static is
-61.4 s faster. In the 41 runs without one, the gap is 7.6 s. Across runs, the number of budget
-relaxations correlates with the gap at r = -0.50. These numbers are in `analysis.budget_panic` in the
-results file.
+14 of the 20 DAGs. Cost and success rate are tied. The gap is associated with budget relaxation. When
+realized spending runs past what the remaining budget allows, the re-solve's lexicographic relaxation
+first minimizes the overspend, so every remaining task goes to its cheapest eligible agent. On the
+tuning seeds that was the case for 70 of 70 such dispatches. For writing, fact-check and summary tasks
+the cheapest agent is the free local model, the slowest in the fleet and limited to one task at a time;
+for code and math it is the slowest cloud model. The static plan never sees the realized spend. In the
+19 rolling runs with at least one budget relaxation, static is 61.4 s faster. In the 41 runs without
+one, the gap is 7.6 s. Across runs, the number of budget relaxations correlates with the gap at
+r = -0.50. This is a correlation, not a controlled test. One confound: static sends the 2.57 spawned
+tasks per run to their cheapest agent without consulting the budget. These numbers are in
+`analysis.budget_panic` in the results file.
 
 Dropping the risk term makes plans 9.6 s faster (CI [1.3, 19.2]) and slightly cheaper, with a success
 rate that is statistically tied. It was evaluated after the fact on the reporting seeds and did not
@@ -349,7 +353,7 @@ examples/          API quickstart, a recorded LLM-planner run, a recorded live r
 results/           published benchmark JSON and the demo recording
 ```
 
-Development: `uv run pytest` (202 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
+Development: `uv run pytest` (209 tests, 96% coverage), `uv run ruff check .`, `uv run mypy` (strict).
 
 ## Limitations
 

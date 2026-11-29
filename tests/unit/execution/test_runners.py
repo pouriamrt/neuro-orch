@@ -234,6 +234,8 @@ async def test_low_reasoning_effort_and_truncation_flag(monkeypatch: pytest.Monk
         ("claude-haiku-5-5", {"thinking": {"type": "disabled"}}),
         ("claude-sonnet-5-5", {"thinking": {"type": "between_tools"}}),
         ("claude-opus-5-5", {"reasoning_effort": "low"}),
+        ("claude-fable-5-2", {"reasoning_effort": "low"}),
+        ("claude-sonnet-4-6", {}),  # older Claude: leave thinking at the API default (off)
         ("gpt-4o-mini", {"reasoning_effort": "low"}),  # dropped by litellm for non-reasoning models
     ],
 )
@@ -267,3 +269,28 @@ async def test_reasoning_tokens_recorded_and_opus_gets_headroom(
     res = await LiteLLMRunner().run(mk_task("t", est_out=500), opus, 0, 0.0)
     assert res.reasoning_tokens == 40
     assert sent["max_tokens"] == 3 * 500 + 1024  # thinking cannot be disabled on Opus 5.5
+
+
+def test_fable_also_gets_thinking_headroom() -> None:
+    from neuro_orch.execution.runners.litellm_runner import needs_thinking_headroom
+
+    assert needs_thinking_headroom("claude-fable-5-2") and needs_thinking_headroom(
+        "claude-opus-5-5"
+    )
+    assert not needs_thinking_headroom("claude-haiku-5-5")
+
+
+async def test_context_cap_holds_with_many_parents(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: dict[str, object] = {}
+
+    async def fake(**kw: object) -> _RespWithText:
+        sent.update(kw)
+        return _RespWithText()
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    parents = {f"p{i:02d}": "y" * 5000 for i in range(40)}
+    task = mk_task("t", deps=tuple(parents))
+    await LiteLLMRunner().run(task, mk_agent("a", provider="anthropic"), 0, 0.0, context=parents)
+    prompt = sent["messages"][0]["content"]  # type: ignore[index]
+    assert len(prompt) < 16_000 + 2_000  # upstream budget plus fixed instructions and headers
