@@ -3,34 +3,49 @@
   "method": "least-squares fit of duration = latency + tokens_out / tokens_per_sec; 2 calls per probe length after 1 discarded warm-up call per model",
   "models": {
     "claude-haiku-5-5": {
-      "base_latency_s": 0.442,
+      "base_latency_s": 0.411,
       "n_samples": 6,
-      "rmse_s": 0.479,
-      "tokens_per_sec": 189.3
+      "rmse_s": 0.035,
+      "thinking": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "tokens_per_sec": 221.6
     },
     "claude-opus-5-5": {
-      "base_latency_s": 0.939,
+      "base_latency_s": 0.464,
       "n_samples": 6,
-      "rmse_s": 0.291,
-      "tokens_per_sec": 122.5
+      "rmse_s": 0.176,
+      "thinking": {
+        "reasoning_effort": "low"
+      },
+      "tokens_per_sec": 117.2
     },
     "claude-sonnet-5-5": {
-      "base_latency_s": 0.535,
+      "base_latency_s": 0.772,
       "n_samples": 6,
-      "rmse_s": 0.185,
-      "tokens_per_sec": 146.8
+      "rmse_s": 0.323,
+      "thinking": {
+        "thinking": {
+          "type": "between_tools"
+        }
+      },
+      "tokens_per_sec": 153.7
     },
     "gpt-4o-mini": {
-      "base_latency_s": 0.783,
+      "base_latency_s": 0.308,
       "n_samples": 6,
-      "rmse_s": 0.296,
-      "tokens_per_sec": 74.8
+      "rmse_s": 0.104,
+      "thinking": {
+        "reasoning_effort": "low"
+      },
+      "tokens_per_sec": 66.7
     }
   },
   "probe_lengths": [
     64,
     256,
     768
-  ],
-  "reasoning_effort": "low"
+  ]
 }
