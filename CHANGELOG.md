@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- The README's solver-overhead numbers came from an older `timing-0.json` than the published one
+  (median 15 ms, p99 581 ms, 0.83 s per run). They now match the committed files: 20 ms, 770 ms and
+  1.1 s on seeds 0-19. Seeds 2000-2079 are added from a rerun with no other benchmark running.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

@@ -228,11 +228,25 @@ above are not affected.
 
 ### Solver overhead
 
-The rolling planner re-solves about 21 times per run. Median solve time is 15 ms, the 99th percentile
-581 ms and the slowest solve 1.7 s. Summed per run that is 0.83 s on average and 6.4 s at most, against
-an average makespan of 123 s. Solver time is not charged to the simulated clock.
-[`results/timing-0.json`](results/timing-0.json) also gives, per run, makespan plus total solve time as a
-pessimistic bound, as if every solve blocked dispatching.
+Solver time is wall-clock time, so it depends on the machine and its load. It is not charged to the
+simulated clock. For `ortools-rolling`:
+
+| seeds | solves per run | median solve | p99 solve | slowest solve | solve time per run, mean / max | mean makespan |
+|---|---|---|---|---|---|---|
+| 0-19 | 21 | 20 ms | 770 ms | 2.4 s | 1.1 s / 6.7 s | 123 s |
+| 2000-2079 | 23 | 27 ms | 1.6 s | 6.0 s | 1.9 s / 31.9 s | 131 s |
+
+`ortools-rolling-priced` costs about the same to solve: median 27 ms, p99 1.4 s and 1.8 s per run on
+seeds 2000-2079. On average, solving adds 1 to 1.5% to the makespan. The tail is worse: in the worst of
+the 240 fresh-seed runs the solves add up to 31.9 s against a 98 s makespan, and 9 runs spend more than
+10 s solving.
+
+Repeat runs of the same benchmark differ in timing but not in results. The 2000-2079 row comes from a
+rerun with no other benchmark running, and `benchmark-2000.json` came out byte-identical. The first run,
+which shared the CPU with another benchmark, was faster (median 21 ms, mean 1.3 s per run), so read
+these numbers as a rough scale. [`results/timing-0.json`](results/timing-0.json) and
+[`results/timing-2000.json`](results/timing-2000.json) also give, per run, makespan plus total solve
+time as a pessimistic bound, as if every solve blocked dispatching.
 
 ### What was tuned, and on which seeds
 
