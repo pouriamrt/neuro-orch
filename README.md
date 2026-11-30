@@ -191,9 +191,12 @@ byte-identical to v0.1.
   a grid of seven values on the tuning seeds, picked by the frozen rule
   ([`results/sweep-0.2-1000.json`](results/sweep-0.2-1000.json)).
 
-The confirmation ran once, on 80 fresh DAGs (seeds 2000-2079, 3 realizations each, 240 paired runs). It
-used 80 DAGs rather than 20 because 20 could not detect a 5 s effect. Against `ortools-rolling`, mean
-[95% CI over DAGs]:
+The confirmation used 80 fresh DAGs (seeds 2000-2079, 3 realizations each, 240 paired runs), because 20
+could not detect a 5 s effect. The results below come from its first run, and the verdicts were decided
+on that run. The pre-registration says the run is not repeated. We departed from that once, after v0.2.0
+was released, and re-ran the same benchmark to re-measure solver time
+([solver overhead](#solver-overhead)). `benchmark-2000.json` came out byte-identical, and nothing was
+re-tuned. Against `ortools-rolling`, mean [95% CI over DAGs]:
 
 | variant | makespan (s) | cost ($) | budget overrun ($) | success rate | faster / slower / tied DAGs |
 |---|---|---|---|---|---|
@@ -271,8 +274,9 @@ improve a number:
 The ablations and the budget-relaxation analysis were added before the final run.
 
 v0.2 followed the same split. The penalty grid was swept on seeds 1000-1019 only, the selection rule was
-committed before the sweep, and seeds 2000-2079 ran once, after the rule was fixed. Seeds 0-19 were
-re-run only to add the v0.2 ablations; the v0.1 strategy rows came out byte-identical.
+committed before the sweep, and seeds 2000-2079 first ran after the rule and λ were fixed. They were
+re-run once, after the v0.2.0 release, only to re-measure solver time; the results were byte-identical.
+Seeds 0-19 were re-run only to add the v0.2 ablations; the v0.1 strategy rows came out byte-identical.
 
 ### Reproduce
 

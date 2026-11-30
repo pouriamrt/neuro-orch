@@ -9,6 +9,9 @@ All notable changes to this project are documented here. Format follows
 - The README's solver-overhead numbers came from an older `timing-0.json` than the published one
   (median 15 ms, p99 581 ms, 0.83 s per run). They now match the committed files: 20 ms, 770 ms and
   1.1 s on seeds 0-19. Seeds 2000-2079 are added from a rerun with no other benchmark running.
+- The README said seeds 2000-2079 ran once. It now discloses that timing rerun, which departs from the
+  pre-registration's "not repeated" rule. `benchmark-2000.json` came out byte-identical, and no result
+  or verdict changed.
 
 ## [0.2.0] - 2026-11-29
 
